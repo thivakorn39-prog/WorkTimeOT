@@ -26,6 +26,7 @@ interface DayGroupCardProps {
   date: string;
   entries: OTEntry[];
   hourlyWage: number;
+  showOwnerBadge?: boolean;
   onAddForDate: (date: string) => void;
   onUpdateEntry: (
     id: string,
@@ -48,6 +49,7 @@ export function DayGroupCard({
   date,
   entries,
   hourlyWage,
+  showOwnerBadge = false,
   onAddForDate,
   onUpdateEntry,
   onDeleteEntry,
@@ -265,6 +267,11 @@ export function DayGroupCard({
                         >
                           OT {entry.otRate}×
                         </span>
+                        {showOwnerBadge && (entry.employeeName || entry.employeePhone) && (
+                          <span className="inline-flex items-center rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-bold text-violet-700 dark:bg-violet-500/20 dark:text-violet-300">
+                            {entry.employeeName ?? entry.employeePhone}
+                          </span>
+                        )}
                         {isOverlap && (
                           <span
                             title="เวลานี้ซ้อนทับกับช่วงอื่นในวันเดียวกัน"

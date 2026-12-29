@@ -108,6 +108,30 @@ export function deleteQuickLockConfig(phone: string): void {
   }
 }
 
+export function clearAllQuickLocks(): number {
+  try {
+    const raw = localStorage.getItem(QUICK_LOCK_STORAGE_KEY);
+    if (!raw) return 0;
+    const map = JSON.parse(raw) as Record<string, QuickLockConfig>;
+    const count = Object.keys(map).length;
+    localStorage.removeItem(QUICK_LOCK_STORAGE_KEY);
+    return count;
+  } catch {
+    localStorage.removeItem(QUICK_LOCK_STORAGE_KEY);
+    return 0;
+  }
+}
+
+export function getQuickLockCount(): number {
+  try {
+    const raw = localStorage.getItem(QUICK_LOCK_STORAGE_KEY);
+    if (!raw) return 0;
+    return Object.keys(JSON.parse(raw) as Record<string, QuickLockConfig>).length;
+  } catch {
+    return 0;
+  }
+}
+
 /** Check if this device & browser support Fingerprint / Face ID / Windows Hello via WebAuthn */
 export async function isBiometricAvailable(): Promise<boolean> {
   if (

@@ -15,9 +15,11 @@ import {
   PlusCircle,
   Search,
   Settings,
+  ShieldAlert,
   ShieldCheck,
   Sun,
   Undo2,
+  Users,
   X,
 } from 'lucide-react';
 import type { Firestore } from 'firebase/firestore';
@@ -40,9 +42,12 @@ import {
 } from './lib/firebase';
 import {
   SAMPLE_EMPLOYEE_PHONE,
+  clearAdminSession,
+  clearAllDeviceAuthData,
   clearSessionPhone,
   firestoreAddEntries,
   firestoreDeleteEmployee,
+  firestoreDeleteEntriesByIds,
   firestoreDeleteEntry,
   firestoreRestoreEntry,
   firestoreSaveSettings,
@@ -50,6 +55,7 @@ import {
   firestoreUpsertEmployee,
   getDeviceRegisteredPhone,
   hasDismissedPinPrompt,
+  loadAdminSession,
   loadLocalEmployees,
   loadLocalEntries,
   loadLocalSettings,
@@ -57,6 +63,7 @@ import {
   markDeviceRegistered,
   markDismissedPinPrompt,
   normalizeEntryInput,
+  saveAdminSession,
   saveLocalEmployees,
   saveLocalEntries,
   saveLocalSettings,
@@ -86,8 +93,11 @@ import { AppLockScreen } from './components/AppLockScreen';
 import { QuickLockModal } from './components/QuickLockModal';
 import { SplashScreen } from './components/SplashScreen';
 import { PinSetupScreen } from './components/PinSetupScreen';
+import { AdminDashboard } from './components/AdminDashboard';
 import {
   AUTO_LOCK_IDLE_MS,
+  clearAllQuickLocks,
+  deleteQuickLockConfig,
   loadQuickLockConfig,
   type QuickLockConfig,
 } from './utils/quickLock';
@@ -133,6 +143,9 @@ export default function App() {
   const dbRef = useRef<Firestore | null>(null);
 
   const [adminPinOpen, setAdminPinOpen] = useState(false);
+  const [adminPinIntent, setAdminPinIntent] = useState<'login' | 'settings'>('login');
+  const [isAdminSession, setIsAdminSession] = useState<boolean>(() => loadAdminSession());
+  const [adminScope, setAdminScope] = useState<'overview' | 'all' | string>('overview');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
   const [quickLockOpen, setQuickLockOpen] = useState(false);
@@ -313,9 +326,31 @@ export default function App() {
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, [quickLockConfig]);
 
-  // Always require admin password before opening Settings
+  // Require admin password unless already authenticated as Admin
   const requestOpenAdminSettings = () => {
+    if (isAdminSession) {
+      setSettingsOpen(true);
+      return;
+    }
+    setAdminPinIntent('settings');
     setAdminPinOpen(true);
+  };
+
+  const requestAdminLogin = () => {
+    if (isAdminSession) {
+      setAdminScope('overview');
+      return;
+    }
+    setAdminPinIntent('login');
+    setAdminPinOpen(true);
+  };
+
+  const handleAdminLogout = () => {
+    clearAdminSession();
+    setIsAdminSession(false);
+    setAdminScope('overview');
+    setSettingsOpen(false);
+    showToast('ออกจากโหมดแอดมินแล้ว', 'info');
   };
 
   const handleLogin = (emp: Employee) => {
@@ -566,14 +601,15 @@ export default function App() {
     }
   };
 
-  // CRUD operations scoped to currentEmployee
+  // CRUD operations scoped to active employee (supports admin logging on behalf of any employee)
   const handleSaveSlots = async (
     slots: Array<Omit<OTEntry, 'id' | 'incentiveHours' | 'createdAt' | 'updatedAt'>>
   ) => {
+    const owner = inspectedEmployee ?? currentEmployee;
     const tagged = slots.map((s) => ({
       ...s,
-      employeePhone: currentEmployee?.phone,
-      employeeName: currentEmployee?.name,
+      employeePhone: owner?.phone,
+      employeeName: owner?.name,
     }));
     if (syncMode === 'firebase' && dbRef.current) {
       await firestoreAddEntries(dbRef.current, tagged);
@@ -605,10 +641,11 @@ export default function App() {
     patch: Omit<OTEntry, 'id' | 'incentiveHours' | 'createdAt' | 'updatedAt'>
   ) => {
     const existing = entries.find((e) => e.id === id);
+    const owner = inspectedEmployee ?? currentEmployee;
     const tagged = {
       ...patch,
-      employeePhone: existing?.employeePhone ?? currentEmployee?.phone,
-      employeeName: existing?.employeeName ?? currentEmployee?.name,
+      employeePhone: existing?.employeePhone ?? owner?.phone,
+      employeeName: existing?.employeeName ?? owner?.name,
     };
     if (syncMode === 'firebase' && dbRef.current) {
       await firestoreUpdateEntry(dbRef.current, id, tagged);
@@ -779,12 +816,107 @@ export default function App() {
     }
   };
 
-  // Entries strictly scoped to logged-in employee
+  // Admin Reset / Superuser Actions
+  const handleClearEmployeeEmail = async (emp: Employee) => {
+    const cleanPhone = normalizePhone(emp.phone);
+    if (syncMode === 'firebase' && dbRef.current) {
+      await firestoreUpsertEmployee(dbRef.current, emp.name, cleanPhone, emp.createdAt);
+    }
+    setEmployees((prev) => {
+      const next = prev.map((e) => {
+        if (normalizePhone(e.phone) !== cleanPhone) return e;
+        const copy = { ...e, updatedAt: Date.now() };
+        delete copy.email;
+        delete copy.emailVerified;
+        return copy;
+      });
+      if (syncMode === 'local') saveLocalEmployees(next);
+      return next;
+    });
+    showToast(`ล้างอีเมลที่ผูกไว้ของ "${emp.name}" แล้ว`, 'ok');
+  };
+
+  const handleResetEmployeePin = (phone: string, name: string) => {
+    deleteQuickLockConfig(phone);
+    if (currentEmployee && normalizePhone(currentEmployee.phone) === normalizePhone(phone)) {
+      setQuickLockConfig(null);
+      setIsAppLocked(false);
+    }
+    showToast(`ล้าง PIN และสแกนนิ้ว/ใบหน้าของ "${name}" บนเครื่องนี้แล้ว`, 'ok');
+  };
+
+  const handleDeleteEmployeeEntries = async (emp: Employee) => {
+    const cleanPhone = normalizePhone(emp.phone);
+    const targetIds = entries
+      .filter((e) => e.employeePhone && normalizePhone(e.employeePhone) === cleanPhone)
+      .map((e) => e.id);
+    if (targetIds.length === 0) return;
+    if (syncMode === 'firebase' && dbRef.current) {
+      await firestoreDeleteEntriesByIds(dbRef.current, targetIds);
+    } else {
+      const idSet = new Set(targetIds);
+      setEntries((prev) => {
+        const next = prev.filter((e) => !idSet.has(e.id));
+        saveLocalEntries(next);
+        return next;
+      });
+    }
+    showToast(`ลบรายการ OT ของ "${emp.name}" (${targetIds.length} รายการ) แล้ว`, 'info');
+  };
+
+  const handleResetAllPins = () => {
+    const count = clearAllQuickLocks();
+    setQuickLockConfig(null);
+    setIsAppLocked(false);
+    showToast(`ล้างรหัส PIN และสแกนนิ้ว/ใบหน้าทั้งหมด (${count} บัญชี) แล้ว`, 'ok');
+  };
+
+  const handleResetAdminPassword = async () => {
+    const next: AppSettings = { ...settings };
+    delete next.adminPasswordHash;
+    await handleSaveSettings(next);
+  };
+
+  const handleChangeAdminPassword = async (newHash: string) => {
+    await handleSaveSettings({ ...settings, adminPasswordHash: newHash });
+  };
+
+  const handleClearEmailJs = async () => {
+    const next: AppSettings = { ...settings };
+    delete next.emailjsServiceId;
+    delete next.emailjsTemplateId;
+    delete next.emailjsPublicKey;
+    await handleSaveSettings(next);
+  };
+
+  const handleClearDeviceCache = () => {
+    clearAllDeviceAuthData();
+    setDeviceRegisteredPhone(null);
+    showToast('ล้างข้อมูลการจดจำเครื่องและ OTP ค้างเรียบร้อยแล้ว', 'ok');
+  };
+
+  // Active employee context (used by OTEntryForm / ReportView)
+  const inspectedEmployee = useMemo(() => {
+    if (isAdminSession) {
+      if (adminScope !== 'overview' && adminScope !== 'all') {
+        return employees.find((e) => normalizePhone(e.phone) === normalizePhone(adminScope)) ?? null;
+      }
+      return null;
+    }
+    return currentEmployee;
+  }, [isAdminSession, adminScope, employees, currentEmployee]);
+
+  // Entries strictly scoped to logged-in employee OR admin scope
   const userEntries = useMemo(() => {
+    if (isAdminSession) {
+      if (adminScope === 'all' || adminScope === 'overview') return entries;
+      const targetPhone = normalizePhone(adminScope);
+      return entries.filter((e) => e.employeePhone && normalizePhone(e.employeePhone) === targetPhone);
+    }
     if (!currentEmployee) return [];
     const myPhone = normalizePhone(currentEmployee.phone);
     return entries.filter((e) => e.employeePhone && normalizePhone(e.employeePhone) === myPhone);
-  }, [entries, currentEmployee]);
+  }, [entries, currentEmployee, isAdminSession, adminScope]);
 
   const monthEntries = useMemo(
     () => userEntries.filter((e) => e.date.startsWith(monthISO)),
@@ -974,6 +1106,7 @@ export default function App() {
               date={date}
               entries={dayItems}
               hourlyWage={settings.hourlyWage}
+              showOwnerBadge={isAdminSession && adminScope === 'all'}
               onAddForDate={handleAddForDate}
               onUpdateEntry={handleUpdateEntry}
               onDeleteEntry={handleDeleteEntry}
@@ -999,6 +1132,7 @@ export default function App() {
             date={selectedDate}
             entries={selectedDayItems}
             hourlyWage={settings.hourlyWage}
+            showOwnerBadge={isAdminSession && adminScope === 'all'}
             onAddForDate={handleAddForDate}
             onUpdateEntry={handleUpdateEntry}
             onDeleteEntry={handleDeleteEntry}
@@ -1023,7 +1157,21 @@ export default function App() {
   };
 
   // Show loading shimmer while waiting for Firebase employee list on restored session
-  const waitingForSessionVerify = !employeesLoaded && Boolean(sessionPhone);
+  const waitingForSessionVerify = !employeesLoaded && Boolean(sessionPhone) && !isAdminSession;
+  const activeHeaderName = isAdminSession
+    ? inspectedEmployee
+      ? `แอดมิน · ดูข้อมูล ${inspectedEmployee.name}`
+      : adminScope === 'all'
+      ? 'แอดมิน · ภาพรวมพนักงานทุกคน'
+      : 'แอดมิน (ผู้ดูแลระบบ)'
+    : currentEmployee?.name ?? '';
+  const activeHeaderSub = isAdminSession
+    ? inspectedEmployee
+      ? formatPhoneDisplay(inspectedEmployee.phone)
+      : `พนักงาน ${employees.length} คน · รายการ ${entries.length}`
+    : currentEmployee
+    ? formatPhoneDisplay(currentEmployee.phone)
+    : '';
 
   return (
     <>
@@ -1042,7 +1190,7 @@ export default function App() {
           />
           <p className="text-sm font-semibold text-white/85">กำลังตรวจสอบข้อมูลผู้ใช้...</p>
         </div>
-      ) : !currentEmployee ? (
+      ) : !currentEmployee && !isAdminSession ? (
         <LoginScreen
           employees={employees}
           settings={settings}
@@ -1054,11 +1202,11 @@ export default function App() {
           onRegister={handleSelfRegister}
           onBindEmailAndLogin={handleBindEmailAndLogin}
           onRecoverSuccess={handleRecoverSuccess}
-          onOpenAdminSettings={requestOpenAdminSettings}
+          onOpenAdminSettings={requestAdminLogin}
           onOpenInstall={handleTriggerInstall}
           isInstalled={isInstalled}
         />
-      ) : showPinSetup ? (
+      ) : !isAdminSession && showPinSetup && currentEmployee ? (
         <PinSetupScreen
           employee={currentEmployee}
           onComplete={(cfg) => {
@@ -1078,7 +1226,7 @@ export default function App() {
             showToast(`ยินดีต้อนรับ ${currentEmployee.name} (ตั้งค่า PIN ทีหลังได้ที่ไอคอนโล่ด้านบน)`, 'info');
           }}
         />
-      ) : isAppLocked && quickLockConfig ? (
+      ) : !isAdminSession && isAppLocked && quickLockConfig && currentEmployee ? (
         <AppLockScreen
           employee={currentEmployee}
           settings={settings}
@@ -1116,9 +1264,9 @@ export default function App() {
                     WorkTime OT
                   </h1>
                   <p className="truncate text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                    {currentEmployee.name}{' '}
+                    {activeHeaderName}{' '}
                     <span className="font-num hidden sm:inline">
-                      · {formatPhoneDisplay(currentEmployee.phone)}
+                      · {activeHeaderSub}
                     </span>
                   </p>
                 </div>
@@ -1175,26 +1323,40 @@ export default function App() {
                   </motion.span>
                 </button>
 
-                {/* Quick Lock (PIN / Fingerprint / Face ID) button */}
-                <button
-                  type="button"
-                  onClick={() => setQuickLockOpen(true)}
-                  aria-label="ตั้งค่า PIN และลายนิ้วมือ/ใบหน้า"
-                  title="ล็อกด่วน (PIN 6 หลัก / ลายนิ้วมือ / สแกนใบหน้า)"
-                  className={`flex h-9 w-9 items-center justify-center rounded-xl border transition active:scale-90 ${
-                    quickLockConfig
-                      ? 'border-emerald-200 bg-emerald-50 text-emerald-600 hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300'
-                      : 'border-slate-200/80 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  {quickLockConfig?.biometricEnabled ? (
-                    <Fingerprint className="h-4.5 w-4.5" />
-                  ) : (
-                    <ShieldCheck className="h-4.5 w-4.5" />
-                  )}
-                </button>
+                {/* Quick Lock (PIN / Fingerprint / Face ID) button — shown for employees */}
+                {!isAdminSession && currentEmployee && (
+                  <button
+                    type="button"
+                    onClick={() => setQuickLockOpen(true)}
+                    aria-label="ตั้งค่า PIN และลายนิ้วมือ/ใบหน้า"
+                    title="ล็อกด่วน (PIN 6 หลัก / ลายนิ้วมือ / สแกนใบหน้า)"
+                    className={`flex h-9 w-9 items-center justify-center rounded-xl border transition active:scale-90 ${
+                      quickLockConfig
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-600 hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300'
+                        : 'border-slate-200/80 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {quickLockConfig?.biometricEnabled ? (
+                      <Fingerprint className="h-4.5 w-4.5" />
+                    ) : (
+                      <ShieldCheck className="h-4.5 w-4.5" />
+                    )}
+                  </button>
+                )}
 
-                {/* Admin Settings button (password protected) */}
+                {/* Admin Badge shortcut when logged in as Admin */}
+                {isAdminSession && (
+                  <button
+                    type="button"
+                    onClick={() => setAdminScope('overview')}
+                    className="hidden items-center gap-1 rounded-xl bg-violet-600 px-2.5 py-1.5 text-xs font-bold text-white shadow-sm shadow-violet-600/25 transition hover:bg-violet-700 active:scale-95 sm:flex"
+                  >
+                    <ShieldAlert className="h-3.5 w-3.5" />
+                    <span>แอดมิน</span>
+                  </button>
+                )}
+
+                {/* Admin Settings button (password protected when not in admin session) */}
                 <button
                   type="button"
                   onClick={requestOpenAdminSettings}
@@ -1208,9 +1370,9 @@ export default function App() {
                 {/* Logout button */}
                 <button
                   type="button"
-                  onClick={handleLogout}
+                  onClick={isAdminSession ? handleAdminLogout : handleLogout}
                   aria-label="ออกจากระบบ"
-                  title="ออกจากระบบ / เปลี่ยนผู้ใช้"
+                  title={isAdminSession ? 'ออกจากโหมดแอดมิน' : 'ออกจากระบบ / เปลี่ยนผู้ใช้'}
                   className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200/80 bg-white text-rose-500 transition hover:bg-rose-50 active:scale-90 dark:border-slate-700/80 dark:bg-slate-900 dark:text-rose-400 dark:hover:bg-rose-950/30"
                 >
                   <LogOut className="h-4 w-4" />
@@ -1261,18 +1423,99 @@ export default function App() {
               </div>
             )}
 
-            {/* Hero Monthly Summary */}
-            <SummaryHero
-              monthISO={monthISO}
-              entries={monthEntries}
-              hourlyWage={settings.hourlyWage}
-              onPrevMonth={() => setMonthISO((m) => shiftMonthISO(m, -1))}
-              onNextMonth={() => setMonthISO((m) => shiftMonthISO(m, 1))}
-              onResetCurrentMonth={() => {
-                setMonthISO(getCurrentMonthISO());
-                setSelectedDate(getTodayISO());
-              }}
-            />
+            {/* Admin Scope Switcher Bar (when logged in as Admin) */}
+            {isAdminSession && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-violet-200 bg-violet-50/80 p-2.5 dark:border-violet-500/30 dark:bg-violet-950/30">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setAdminScope('overview')}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                      adminScope === 'overview'
+                        ? 'bg-violet-600 text-white shadow-sm shadow-violet-600/30'
+                        : 'bg-white text-slate-700 hover:bg-violet-100 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <ShieldAlert className="h-3.5 w-3.5" />
+                    ศูนย์ควบคุมแอดมิน
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAdminScope('all')}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                      adminScope === 'all'
+                        ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/30'
+                        : 'bg-white text-slate-700 hover:bg-blue-50 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <Users className="h-3.5 w-3.5" />
+                    ดูทุกคน ({entries.length})
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span className="hidden text-[11px] font-bold text-violet-700 dark:text-violet-300 sm:inline">
+                    เลือกพนักงาน:
+                  </span>
+                  <select
+                    value={adminScope === 'overview' || adminScope === 'all' ? '' : adminScope}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setAdminScope(val || 'all');
+                    }}
+                    className="rounded-xl border border-violet-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 outline-none focus:border-violet-500 dark:border-violet-500/40 dark:bg-slate-900 dark:text-white"
+                  >
+                    <option value="">— เลือกดูรายบุคคล —</option>
+                    {employees.map((emp) => (
+                      <option key={emp.phone} value={emp.phone}>
+                        {emp.name} ({formatPhoneDisplay(emp.phone)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+
+            {/* Admin Overview Dashboard OR Normal Workspace */}
+            {isAdminSession && adminScope === 'overview' ? (
+              <AdminDashboard
+                employees={employees}
+                allEntries={entries}
+                settings={settings}
+                onInspectEmployee={(phone) => {
+                  setAdminScope(normalizePhone(phone));
+                  setDesktopView('list');
+                  setMobileTab('list');
+                }}
+                onClearEmployeeEmail={handleClearEmployeeEmail}
+                onResetEmployeePin={handleResetEmployeePin}
+                onDeleteEmployeeEntries={handleDeleteEmployeeEntries}
+                onDeleteEmployee={async (phone) => {
+                  await handleDeleteEmployee(phone);
+                }}
+                onResetAllPins={handleResetAllPins}
+                onResetAdminPassword={handleResetAdminPassword}
+                onChangeAdminPassword={handleChangeAdminPassword}
+                onClearEmailJs={handleClearEmailJs}
+                onClearDeviceCache={handleClearDeviceCache}
+                onOpenSettings={() => setSettingsOpen(true)}
+                onExportAllCSV={() => handleExportCSV('all')}
+                onExportJSON={handleExportJSON}
+              />
+            ) : (
+              <>
+                {/* Hero Monthly Summary */}
+                <SummaryHero
+                  monthISO={monthISO}
+                  entries={monthEntries}
+                  hourlyWage={settings.hourlyWage}
+                  onPrevMonth={() => setMonthISO((m) => shiftMonthISO(m, -1))}
+                  onNextMonth={() => setMonthISO((m) => shiftMonthISO(m, 1))}
+                  onResetCurrentMonth={() => {
+                    setMonthISO(getCurrentMonthISO());
+                    setSelectedDate(getTodayISO());
+                  }}
+                />
 
             {/* Desktop 2-Column Workspace */}
             <div className="hidden gap-6 lg:grid lg:grid-cols-12 lg:items-start">
@@ -1362,8 +1605,8 @@ export default function App() {
                       <ReportView
                         entries={userEntries}
                         adminHourlyWage={settings.hourlyWage}
-                        employeeName={currentEmployee.name}
-                        employeePhone={currentEmployee.phone}
+                        employeeName={inspectedEmployee?.name ?? 'พนักงานทุกคน'}
+                        employeePhone={inspectedEmployee?.phone ?? 'ALL'}
                       />
                     </motion.div>
                   )}
@@ -1403,6 +1646,7 @@ export default function App() {
                           date={selectedDate}
                           entries={existingEntriesForSelectedDate}
                           hourlyWage={settings.hourlyWage}
+                          showOwnerBadge={isAdminSession && adminScope === 'all'}
                           onAddForDate={handleAddForDate}
                           onUpdateEntry={handleUpdateEntry}
                           onDeleteEntry={handleDeleteEntry}
@@ -1448,13 +1692,15 @@ export default function App() {
                     <ReportView
                       entries={userEntries}
                       adminHourlyWage={settings.hourlyWage}
-                      employeeName={currentEmployee.name}
-                      employeePhone={currentEmployee.phone}
+                      employeeName={inspectedEmployee?.name ?? 'พนักงานทุกคน'}
+                      employeePhone={inspectedEmployee?.phone ?? 'ALL'}
                     />
                   </motion.div>
                 )}
               </AnimatePresence>
             </div>
+              </>
+            )}
           </main>
 
           {/* Mobile Bottom Navigation */}
@@ -1566,10 +1812,24 @@ export default function App() {
       <AdminPinModal
         open={adminPinOpen}
         storedHash={settings.adminPasswordHash}
+        title={adminPinIntent === 'login' ? 'เข้าสู่ระบบแอดมิน' : 'ยืนยันสิทธิ์แอดมิน'}
+        subtitle={
+          adminPinIntent === 'login'
+            ? 'ใส่รหัสผ่านแอดมินเพื่อดูและจัดการข้อมูลทั้งหมด ล้างรหัสต่างๆ ได้หมด'
+            : 'หน้าการตั้งค่าสำหรับแอดมินเท่านั้น กรุณาใส่รหัสผ่านก่อนเข้าใช้งาน'
+        }
+        confirmLabel={adminPinIntent === 'login' ? 'เข้าสู่ระบบแอดมิน' : 'ยืนยันเข้าหน้าตั้งค่า'}
         onClose={() => setAdminPinOpen(false)}
         onUnlocked={() => {
           setAdminPinOpen(false);
-          setSettingsOpen(true);
+          saveAdminSession();
+          setIsAdminSession(true);
+          if (adminPinIntent === 'login') {
+            setAdminScope('overview');
+            showToast('เข้าสู่ระบบแอดมิน (สิทธิ์เต็ม) แล้ว', 'ok');
+          } else {
+            setSettingsOpen(true);
+          }
         }}
       />
 

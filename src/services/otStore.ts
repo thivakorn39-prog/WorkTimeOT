@@ -20,6 +20,7 @@ const LOCAL_SETTINGS_KEY = 'worktime_ot_settings_v1';
 const LOCAL_EMPLOYEES_KEY = 'worktime_ot_employees_v1';
 const LOCAL_SEEDED_KEY = 'worktime_ot_seeded_v1';
 const SESSION_PHONE_KEY = 'worktime_ot_session_phone_v1';
+const ADMIN_SESSION_KEY = 'worktime_ot_admin_session_v1';
 const DEVICE_REGISTERED_KEY = 'worktime_ot_device_registered_v1';
 const PIN_PROMPT_DISMISSED_KEY = 'worktime_ot_pin_prompt_dismissed_v1';
 
@@ -138,6 +139,42 @@ export function saveSessionPhone(phone: string): void {
 
 export function clearSessionPhone(): void {
   localStorage.removeItem(SESSION_PHONE_KEY);
+}
+
+// Admin session helpers (sessionStorage so closing the browser logs admin out cleanly)
+export function loadAdminSession(): boolean {
+  try {
+    return sessionStorage.getItem(ADMIN_SESSION_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function saveAdminSession(): void {
+  try {
+    sessionStorage.setItem(ADMIN_SESSION_KEY, '1');
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearAdminSession(): void {
+  try {
+    sessionStorage.removeItem(ADMIN_SESSION_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearAllDeviceAuthData(): void {
+  try {
+    localStorage.removeItem(DEVICE_REGISTERED_KEY);
+    localStorage.removeItem(PIN_PROMPT_DISMISSED_KEY);
+    localStorage.removeItem(SESSION_PHONE_KEY);
+    sessionStorage.removeItem('worktime_ot_otp_challenges_v1');
+  } catch {
+    // ignore storage errors
+  }
 }
 
 // Device registration & PIN prompt markers
@@ -448,7 +485,8 @@ export async function firestoreRestoreEntry(db: Firestore, entry: OTEntry): Prom
 }
 
 export async function firestoreSaveSettings(db: Firestore, settings: AppSettings): Promise<void> {
-  // Strip undefined fields so Firestore schema rules stay happy
+  // Replace document cleanly (without merge) so removed optional fields like
+  // adminPasswordHash / emailjs* are actually deleted from Firestore when reset.
   const clean: Record<string, unknown> = {
     displayName: settings.displayName.slice(0, 60),
     hourlyWage: Math.min(100000, Math.max(0, Number(settings.hourlyWage) || 0)),
@@ -469,5 +507,17 @@ export async function firestoreSaveSettings(db: Firestore, settings: AppSettings
   if (settings.emailjsPublicKey?.trim()) {
     clean.emailjsPublicKey = settings.emailjsPublicKey.trim().slice(0, 120);
   }
-  await setDoc(doc(db, SETTINGS_COLLECTION, SETTINGS_DOC_ID), clean, { merge: true });
+  await setDoc(doc(db, SETTINGS_COLLECTION, SETTINGS_DOC_ID), clean);
+}
+
+/** Delete all OT entries belonging to a specific employee phone (batched) */
+export async function firestoreDeleteEntriesByIds(db: Firestore, ids: string[]): Promise<void> {
+  const CHUNK = 400;
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    const batch = writeBatch(db);
+    for (const id of ids.slice(i, i + CHUNK)) {
+      batch.delete(doc(db, ENTRIES_COLLECTION, id));
+    }
+    await batch.commit();
+  }
 }

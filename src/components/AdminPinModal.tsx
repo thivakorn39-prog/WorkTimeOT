@@ -6,6 +6,9 @@ import { verifyAdminPassword } from '../utils/auth';
 interface AdminPinModalProps {
   open: boolean;
   storedHash?: string;
+  title?: string;
+  subtitle?: string;
+  confirmLabel?: string;
   onClose: () => void;
   onUnlocked: () => void;
 }
@@ -13,6 +16,9 @@ interface AdminPinModalProps {
 export function AdminPinModal({
   open,
   storedHash,
+  title = 'ยืนยันสิทธิ์แอดมิน',
+  subtitle = 'กรุณาใส่รหัสผ่านแอดมินเพื่อเข้าสู่ระบบผู้ดูแล',
+  confirmLabel = 'เข้าสู่ระบบแอดมิน',
   onClose,
   onUnlocked,
 }: AdminPinModalProps) {
@@ -91,10 +97,10 @@ export function AdminPinModal({
                 <ShieldCheck className="h-7 w-7" />
               </div>
               <h2 className="mt-4 text-lg font-extrabold text-slate-900 dark:text-white">
-                ยืนยันสิทธิ์แอดมิน
+                {title}
               </h2>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                หน้าการตั้งค่าสำหรับแอดมินเท่านั้น กรุณาใส่รหัสผ่านเพื่อเข้าใช้งาน
+                {subtitle}
               </p>
             </div>
 
@@ -140,7 +146,7 @@ export function AdminPinModal({
                 disabled={checking}
                 className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-blue-600 to-sky-500 py-3 text-sm font-bold text-white shadow-lg shadow-blue-600/25 transition hover:from-blue-700 hover:to-sky-600 active:scale-[0.98] disabled:opacity-60"
               >
-                {checking ? 'กำลังตรวจสอบ...' : 'เข้าสู่หน้าการตั้งค่า'}
+                {checking ? 'กำลังตรวจสอบ...' : confirmLabel}
               </button>
             </form>
           </motion.div>
