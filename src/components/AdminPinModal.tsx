@@ -111,7 +111,7 @@ export function AdminPinModal({
                     if (error) setError(null);
                   }}
                   placeholder="กรอกรหัสผ่านแอดมิน"
-                  className="font-num w-full rounded-2xl border border-slate-200 bg-slate-50 py-3 pl-10 pr-11 text-center text-base font-bold tracking-widest text-slate-900 outline-none transition placeholder:font-normal placeholder:tracking-normal focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-600/15 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:border-sky-400"
+                  className="font-num w-full rounded-2xl border border-slate-200 bg-slate-50 py-3 pl-10 pr-11 text-center text-base font-bold tracking-widest text-slate-900 outline-none transition placeholder:font-normal placeholder:tracking-normal focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-600/15 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:border-sky-400 dark:focus:bg-slate-900"
                 />
                 <button
                   type="button"

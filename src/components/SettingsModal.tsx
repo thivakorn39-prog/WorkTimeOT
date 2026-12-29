@@ -651,7 +651,7 @@ export function SettingsModal({
                           setDraftSettings({ ...draftSettings, displayName: e.target.value })
                         }
                         placeholder="เช่น ทีมฝ่ายผลิต / ชื่อบริษัท"
-                        className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-slate-900 outline-none focus:border-blue-500 focus:bg-white dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-slate-900 outline-none focus:border-blue-500 focus:bg-white dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:border-sky-400 dark:focus:bg-slate-900"
                       />
                     </div>
 
@@ -671,7 +671,7 @@ export function SettingsModal({
                             hourlyWage: Math.min(100000, Math.max(0, Number(e.target.value) || 0)),
                           })
                         }
-                        className="font-num w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-bold text-slate-900 outline-none focus:border-blue-500 focus:bg-white dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        className="font-num w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-bold text-slate-900 outline-none focus:border-blue-500 focus:bg-white dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:border-sky-400 dark:focus:bg-slate-900"
                       />
                     </div>
 
@@ -803,7 +803,7 @@ export function SettingsModal({
                       value={snippet}
                       onChange={(e) => setSnippet(e.target.value)}
                       placeholder={`{\n  "apiKey": "...",\n  "projectId": "...",\n  "appId": "..."\n}`}
-                      className="font-mono w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-800 outline-none focus:border-blue-500 focus:bg-white dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                      className="font-mono w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-800 outline-none focus:border-blue-500 focus:bg-white dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:focus:border-sky-400 dark:focus:bg-slate-900"
                     />
                     <button
                       type="button"
@@ -833,7 +833,7 @@ export function SettingsModal({
                           type="text"
                           value={fbForm[key]}
                           onChange={(e) => setFbForm({ ...fbForm, [key]: e.target.value })}
-                          className="font-mono w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-500 focus:bg-white dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                          className="font-mono w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-500 focus:bg-white dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:border-sky-400 dark:focus:bg-slate-900"
                         />
                       </div>
                     ))}

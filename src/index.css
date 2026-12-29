@@ -4,6 +4,7 @@
 
 @layer base {
   :root {
+    color-scheme: light;
     --font-thai: 'IBM Plex Sans Thai', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-num: 'Plus Jakarta Sans', 'IBM Plex Sans Thai', system-ui, sans-serif;
     --surface-bg: #f3f6fb;
@@ -15,12 +16,24 @@
   }
 
   .dark {
+    color-scheme: dark;
     --surface-bg: #080e1a;
     --surface-card: #111a2d;
     --surface-muted: #17223a;
     --border-subtle: #1f2e4d;
     --text-primary: #f1f5f9;
     --text-secondary: #94a3b8;
+  }
+
+  /* Prevent browser autofill from painting white box over dark-mode inputs */
+  .dark input:-webkit-autofill,
+  .dark input:-webkit-autofill:hover,
+  .dark input:-webkit-autofill:focus,
+  .dark textarea:-webkit-autofill {
+    -webkit-text-fill-color: #f8fafc;
+    -webkit-box-shadow: 0 0 0px 1000px #0f172a inset;
+    caret-color: #f8fafc;
+    transition: background-color 9999s ease-in-out 0s;
   }
 
   html {
