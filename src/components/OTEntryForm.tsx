@@ -38,12 +38,20 @@ interface OTEntryFormProps {
   highlightKey?: number;
 }
 
+const PRESET_SLOTS = [
+  { label: 'ช่วงแรก 12:00–12:30', startTime: '12:00', endTime: '12:30' },
+  { label: 'ช่วงที่ 2 17:30–20:00', startTime: '17:30', endTime: '20:00' },
+] as const;
+
+const SECOND_SLOT_DEFAULT = { startTime: '17:30', endTime: '20:00' };
+
 const QUICK_DURATIONS = [
+  { label: '+0.5 ชม.', minutes: 30 },
   { label: '+1 ชม.', minutes: 60 },
   { label: '+1.5 ชม.', minutes: 90 },
   { label: '+2 ชม.', minutes: 120 },
+  { label: '+2.5 ชม.', minutes: 150 },
   { label: '+3 ชม.', minutes: 180 },
-  { label: '+4 ชม.', minutes: 240 },
 ];
 
 function createDraft(
@@ -122,6 +130,16 @@ export function OTEntryForm({
   const addAnotherSlot = () => {
     setSlots((prev) => {
       const last = prev[prev.length - 1];
+      if (prev.length === 1) {
+        return [
+          ...prev,
+          createDraft(
+            SECOND_SLOT_DEFAULT.startTime,
+            SECOND_SLOT_DEFAULT.endTime,
+            last?.otRate ?? defaultRate
+          ),
+        ];
+      }
       const nextStart = last ? addMinutesToTime(last.endTime, 60) : defaultStartTime;
       const nextEnd = addMinutesToTime(nextStart, 120);
       return [...prev, createDraft(nextStart, nextEnd, last?.otRate ?? defaultRate)];
@@ -348,6 +366,36 @@ export function OTEntryForm({
                     value={slot.endTime}
                     onChange={(val) => handleTimeChange(slot.tempId, 'endTime', val)}
                   />
+                </div>
+
+                {/* Preset slot chips */}
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                  {PRESET_SLOTS.map((preset) => {
+                    const active =
+                      slot.startTime === preset.startTime && slot.endTime === preset.endTime;
+                    return (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() =>
+                          updateSlot(slot.tempId, (s) => ({
+                            ...s,
+                            startTime: preset.startTime,
+                            endTime: preset.endTime,
+                            hours: calcDuration(preset.startTime, preset.endTime).hours,
+                            manualHours: false,
+                          }))
+                        }
+                        className={`font-num rounded-lg px-2.5 py-1 text-[11px] font-bold transition active:scale-95 ${
+                          active
+                            ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/25 dark:bg-sky-500'
+                            : 'bg-blue-50 text-blue-700 ring-1 ring-blue-200/80 hover:bg-blue-100 dark:bg-sky-500/10 dark:text-sky-300 dark:ring-sky-500/30 dark:hover:bg-sky-500/20'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
                 </div>
 
                 {/* Quick duration chips */}
