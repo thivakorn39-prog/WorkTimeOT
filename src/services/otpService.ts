@@ -200,10 +200,13 @@ export async function sendEmailOtp(params: {
       user_id: emailjsCfg.publicKey,
       template_params: {
         to_email: cleanEmail,
+        email: cleanEmail,
         to_name: params.recipientName || 'สมาชิก WorkTime OT',
         otp_code: code,
+        passcode: code,
         purpose_text: OTP_PURPOSE_TEXT[params.purpose],
         expires_minutes: '5',
+        time: '5 นาที',
         app_name: 'WorkTime OT',
       },
     }),

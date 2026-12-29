@@ -657,16 +657,27 @@ export default function App() {
   };
 
   const handleSaveSettings = async (next: AppSettings) => {
-    setSettings(next);
-    saveLocalSettings(next);
+    const cleaned: AppSettings = {
+      ...next,
+      emailjsServiceId: next.emailjsServiceId?.trim() ?? '',
+      emailjsTemplateId: next.emailjsTemplateId?.trim() ?? '',
+      emailjsPublicKey: next.emailjsPublicKey?.trim() ?? '',
+    };
+    setSettings(cleaned);
+    saveLocalSettings(cleaned);
     if (syncMode === 'firebase' && dbRef.current) {
       try {
-        await firestoreSaveSettings(dbRef.current, next);
-      } catch {
-        // Keep local copy if remote write fails
+        await firestoreSaveSettings(dbRef.current, cleaned);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'บันทึกไม่สำเร็จ';
+        showToast(
+          `บันทึกลง Firebase ไม่สำเร็จ: ${msg} (ตรวจสอบว่า Publish firestore.rules ล่าสุดแล้ว)`,
+          'err'
+        );
+        throw err;
       }
     }
-    showToast('บันทึกการตั้งค่าแล้ว', 'ok');
+    showToast('บันทึกการตั้งค่าเรียบร้อยแล้ว', 'ok');
   };
 
   const handleToggleTheme = () => {

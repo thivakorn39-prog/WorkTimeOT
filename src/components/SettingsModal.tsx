@@ -98,6 +98,10 @@ export function SettingsModal({
   const [pwdMsg, setPwdMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [savingPwd, setSavingPwd] = useState(false);
 
+  // EmailJS save states
+  const [savingEmailJs, setSavingEmailJs] = useState(false);
+  const [emailJsMsg, setEmailJsMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
   // Firebase states
   const [snippet, setSnippet] = useState('');
   const [fbForm, setFbForm] = useState<FirebaseConfigInput>({
@@ -117,6 +121,7 @@ export function SettingsModal({
       setDraftSettings(settings);
       setEmpMsg(null);
       setPwdMsg(null);
+      setEmailJsMsg(null);
       setFbMsg(null);
       setEditingPhone(null);
       setNewPwd('');
@@ -295,11 +300,59 @@ export function SettingsModal({
     setTimeout(() => setCopiedRules(false), 1800);
   };
 
+  const handleSaveEmailJs = async () => {
+    setEmailJsMsg(null);
+    const serviceId = draftSettings.emailjsServiceId?.trim() ?? '';
+    const templateId = draftSettings.emailjsTemplateId?.trim() ?? '';
+    const publicKey = draftSettings.emailjsPublicKey?.trim() ?? '';
+    if (!serviceId || !templateId || !publicKey) {
+      setEmailJsMsg({
+        type: 'err',
+        text: 'กรุณากรอก Service ID, Template ID และ Public Key ให้ครบทั้ง 3 ช่อง',
+      });
+      return;
+    }
+    setSavingEmailJs(true);
+    try {
+      const next: AppSettings = {
+        ...draftSettings,
+        emailjsServiceId: serviceId,
+        emailjsTemplateId: templateId,
+        emailjsPublicKey: publicKey,
+      };
+      await onSaveSettings(next);
+      setDraftSettings(next);
+      setEmailJsMsg({
+        type: 'ok',
+        text: 'บันทึกและเปิดใช้การส่งรหัส OTP ทางอีเมลจริงเรียบร้อยแล้ว!',
+      });
+    } catch (err) {
+      setEmailJsMsg({
+        type: 'err',
+        text:
+          err instanceof Error
+            ? `บันทึกลง Firebase ไม่สำเร็จ: ${err.message} (กรุณา Publish ไฟล์ firestore.rules ล่าสุด)`
+            : 'บันทึกลง Firebase ไม่สำเร็จ',
+      });
+    } finally {
+      setSavingEmailJs(false);
+    }
+  };
+
   const saveGeneral = async () => {
     setSavingSettings(true);
+    setEmailJsMsg(null);
     try {
       await onSaveSettings(draftSettings);
       onClose();
+    } catch (err) {
+      setEmailJsMsg({
+        type: 'err',
+        text:
+          err instanceof Error
+            ? `บันทึกลง Firebase ไม่สำเร็จ: ${err.message} (กรุณา Publish ไฟล์ firestore.rules ล่าสุด)`
+            : 'บันทึกไม่สำเร็จ กรุณาลองใหม่อีกครั้ง',
+      });
     } finally {
       setSavingSettings(false);
     }
@@ -643,49 +696,93 @@ export function SettingsModal({
                   </form>
 
                   {/* EmailJS OTP Delivery Configuration */}
-                  <div className="rounded-2xl border border-blue-200/80 bg-blue-50/50 p-4 dark:border-sky-500/30 dark:bg-sky-950/20">
-                    <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
-                      <Mail className="h-4 w-4 text-blue-600 dark:text-sky-400" />
-                      ตั้งค่าส่งรหัส OTP ทางอีเมลจริง (EmailJS — ฟรี)
-                    </h3>
-                    <p className="mt-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
-                      ถ้าเว้นว่างไว้ ระบบจะทำงานใน <strong>โหมดทดสอบ OTP</strong> (แสดงรหัส 6 หลักบนหน้าจอ) — เมื่อกรอกค่าจาก{' '}
-                      <span className="font-semibold">emailjs.com</span> (Template ใช้ตัวแปร{' '}
-                      <code className="font-mono">{'{{to_email}}'}</code>,{' '}
-                      <code className="font-mono">{'{{otp_code}}'}</code>,{' '}
-                      <code className="font-mono">{'{{to_name}}'}</code>,{' '}
-                      <code className="font-mono">{'{{purpose_text}}'}</code>) ระบบจะส่งเข้าอีเมลจริงทันที
-                    </p>
-                    <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
-                      <input
-                        type="text"
-                        value={draftSettings.emailjsServiceId ?? ''}
-                        onChange={(e) =>
-                          setDraftSettings({ ...draftSettings, emailjsServiceId: e.target.value })
-                        }
-                        placeholder="Service ID"
-                        className="font-mono rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:bg-slate-900"
-                      />
-                      <input
-                        type="text"
-                        value={draftSettings.emailjsTemplateId ?? ''}
-                        onChange={(e) =>
-                          setDraftSettings({ ...draftSettings, emailjsTemplateId: e.target.value })
-                        }
-                        placeholder="Template ID"
-                        className="font-mono rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:bg-slate-900"
-                      />
-                      <input
-                        type="text"
-                        value={draftSettings.emailjsPublicKey ?? ''}
-                        onChange={(e) =>
-                          setDraftSettings({ ...draftSettings, emailjsPublicKey: e.target.value })
-                        }
-                        placeholder="Public Key"
-                        className="font-mono rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:bg-slate-900"
-                      />
-                    </div>
-                  </div>
+                  {(() => {
+                    const emailJsConfigured = Boolean(
+                      (settings.emailjsServiceId?.trim() &&
+                        settings.emailjsTemplateId?.trim() &&
+                        settings.emailjsPublicKey?.trim()) ||
+                        (import.meta.env.VITE_EMAILJS_SERVICE_ID &&
+                          import.meta.env.VITE_EMAILJS_TEMPLATE_ID &&
+                          import.meta.env.VITE_EMAILJS_PUBLIC_KEY)
+                    );
+                    return (
+                      <div className="rounded-2xl border border-blue-200/80 bg-blue-50/50 p-4 dark:border-sky-500/30 dark:bg-sky-950/20">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+                            <Mail className="h-4 w-4 text-blue-600 dark:text-sky-400" />
+                            ตั้งค่าส่งรหัส OTP ทางอีเมลจริง (EmailJS)
+                          </h3>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                              emailJsConfigured
+                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                                : 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
+                            }`}
+                          >
+                            {emailJsConfigured ? 'เปิดใช้งานแล้ว' : 'ยังไม่ตั้งค่า (โหมดทดสอบ)'}
+                          </span>
+                        </div>
+                        <p className="mt-1.5 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+                          เลือก Template แบบ <strong>One-Time Password</strong> บน{' '}
+                          <span className="font-semibold">emailjs.com</span> (รองรับทั้ง{' '}
+                          <code className="font-mono">{'{{to_email}}'}</code>/<code className="font-mono">{'{{email}}'}</code> และ{' '}
+                          <code className="font-mono">{'{{otp_code}}'}</code>/<code className="font-mono">{'{{passcode}}'}</code>)
+                        </p>
+                        <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                          <input
+                            type="text"
+                            value={draftSettings.emailjsServiceId ?? ''}
+                            onChange={(e) => {
+                              setDraftSettings({ ...draftSettings, emailjsServiceId: e.target.value });
+                              setEmailJsMsg(null);
+                            }}
+                            placeholder="Service ID (service_...)"
+                            className="font-mono rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:bg-slate-900"
+                          />
+                          <input
+                            type="text"
+                            value={draftSettings.emailjsTemplateId ?? ''}
+                            onChange={(e) => {
+                              setDraftSettings({ ...draftSettings, emailjsTemplateId: e.target.value });
+                              setEmailJsMsg(null);
+                            }}
+                            placeholder="Template ID (template_...)"
+                            className="font-mono rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:bg-slate-900"
+                          />
+                          <input
+                            type="text"
+                            value={draftSettings.emailjsPublicKey ?? ''}
+                            onChange={(e) => {
+                              setDraftSettings({ ...draftSettings, emailjsPublicKey: e.target.value });
+                              setEmailJsMsg(null);
+                            }}
+                            placeholder="Public Key"
+                            className="font-mono rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:bg-slate-900"
+                          />
+                        </div>
+                        {emailJsMsg && (
+                          <p
+                            className={`mt-2 rounded-xl px-3 py-2 text-xs font-semibold ${
+                              emailJsMsg.type === 'ok'
+                                ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                                : 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
+                            }`}
+                          >
+                            {emailJsMsg.text}
+                          </p>
+                        )}
+                        <button
+                          type="button"
+                          disabled={savingEmailJs}
+                          onClick={handleSaveEmailJs}
+                          className="mt-2.5 inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white shadow-sm shadow-blue-600/20 transition hover:bg-blue-700 active:scale-95 disabled:opacity-60"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          {savingEmailJs ? 'กำลังบันทึก...' : 'บันทึกค่า EmailJS'}
+                        </button>
+                      </div>
+                    );
+                  })()}
 
                   {/* General app defaults */}
                   <div className="space-y-4">
