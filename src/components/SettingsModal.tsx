@@ -127,7 +127,9 @@ export function SettingsModal({
       setNewPwd('');
       setConfirmPwd('');
     }
-  }, [open, settings]);
+    // Reset draft and messages only when modal opens, never wipe typed values mid-edit
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   // Aggregate OT stats per employee phone
   const statsByPhone = new Map<string, { count: number; hours: number; incentive: number }>();

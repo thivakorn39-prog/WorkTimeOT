@@ -663,8 +663,6 @@ export default function App() {
       emailjsTemplateId: next.emailjsTemplateId?.trim() ?? '',
       emailjsPublicKey: next.emailjsPublicKey?.trim() ?? '',
     };
-    setSettings(cleaned);
-    saveLocalSettings(cleaned);
     if (syncMode === 'firebase' && dbRef.current) {
       try {
         await firestoreSaveSettings(dbRef.current, cleaned);
@@ -677,6 +675,8 @@ export default function App() {
         throw err;
       }
     }
+    setSettings(cleaned);
+    saveLocalSettings(cleaned);
     showToast('บันทึกการตั้งค่าเรียบร้อยแล้ว', 'ok');
   };
 
