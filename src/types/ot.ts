@@ -7,6 +7,10 @@ export interface Employee {
   id: string;
   name: string;
   phone: string;
+  /** Bound email for OTP verification and recovery (lowercase) */
+  email?: string;
+  /** True once verified via Email OTP */
+  emailVerified?: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -58,6 +62,10 @@ export interface AppSettings {
   defaultEndTime: string;
   /** SHA-256 hex digest of admin password (salted) */
   adminPasswordHash?: string;
+  /** Optional EmailJS settings for real Email OTP delivery */
+  emailjsServiceId?: string;
+  emailjsTemplateId?: string;
+  emailjsPublicKey?: string;
 }
 
 export interface FirebaseConfigInput {

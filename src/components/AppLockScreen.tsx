@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Delete, Fingerprint, LogOut, ShieldCheck } from 'lucide-react';
-import type { Employee } from '../types/ot';
+import { Delete, Fingerprint, KeyRound, LogOut, ShieldCheck } from 'lucide-react';
+import type { AppSettings, Employee } from '../types/ot';
 import {
   PIN_LENGTH,
   isBiometricAvailable,
@@ -12,12 +12,16 @@ import {
   verifyPin,
   type QuickLockConfig,
 } from '../utils/quickLock';
+import { maskEmailHint, sendEmailOtp, type SendOtpResult } from '../services/otpService';
+import { OtpVerifyModal } from './OtpVerifyModal';
 
 interface AppLockScreenProps {
   employee: Employee;
+  settings: AppSettings;
   lockConfig: QuickLockConfig;
   autoBiometricReady?: boolean;
   onUnlock: (updatedConfig?: QuickLockConfig) => void;
+  onForgotPinReset: () => void;
   onLogout: () => void;
 }
 
@@ -29,9 +33,11 @@ const KEYPAD_ROWS = [
 
 export function AppLockScreen({
   employee,
+  settings,
   lockConfig,
   autoBiometricReady = true,
   onUnlock,
+  onForgotPinReset,
   onLogout,
 }: AppLockScreenProps) {
   const [pin, setPin] = useState('');
@@ -42,6 +48,7 @@ export function AppLockScreen({
   const [shakeKey, setShakeKey] = useState(0);
   const [attempts, setAttempts] = useState(0);
   const [verifying, setVerifying] = useState(false);
+  const [otpSend, setOtpSend] = useState<SendOtpResult | null>(null);
   const autoTriedRef = useRef(false);
 
   const hasBiometric = Boolean(lockConfig.biometricEnabled && lockConfig.credentialId);
@@ -334,18 +341,72 @@ export function AppLockScreen({
           </motion.button>
         </div>
 
-        {/* Footer switch account / forgot PIN */}
-        <div className="pt-3 text-center">
-          <button
-            type="button"
-            onClick={onLogout}
-            className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold text-sky-100/90 transition hover:bg-white/10 hover:text-white"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            ลืม PIN / เข้าด้วยเบอร์โทรศัพท์
-          </button>
+        {/* Footer: Forgot PIN (OTP) & Switch account */}
+        <div className="space-y-1.5 pt-3 text-center">
+          {employee.email && (
+            <button
+              type="button"
+              disabled={verifying}
+              onClick={async () => {
+                setError(null);
+                setVerifying(true);
+                try {
+                  const res = await sendEmailOtp({
+                    email: employee.email!,
+                    recipientName: employee.name,
+                    purpose: 'reset-pin',
+                    settings,
+                  });
+                  setOtpSend(res);
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : 'ส่งรหัส OTP ไม่สำเร็จ');
+                } finally {
+                  setVerifying(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-white/12 px-3.5 py-2 text-xs font-bold text-amber-200 transition hover:bg-white/20"
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              ลืม PIN? ส่ง OTP ไปที่ {maskEmailHint(employee.email)}
+            </button>
+          )}
+          <div>
+            <button
+              type="button"
+              onClick={onLogout}
+              className="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold text-sky-100/85 transition hover:bg-white/10 hover:text-white"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              เข้าด้วยเบอร์โทรศัพท์ / เปลี่ยนผู้ใช้
+            </button>
+          </div>
         </div>
       </div>
+
+      {/* Email OTP Reset PIN Modal */}
+      {employee.email && (
+        <OtpVerifyModal
+          open={Boolean(otpSend)}
+          email={employee.email}
+          purpose="reset-pin"
+          sendResult={otpSend}
+          onResend={async () => {
+            const next = await sendEmailOtp({
+              email: employee.email!,
+              recipientName: employee.name,
+              purpose: 'reset-pin',
+              settings,
+            });
+            setOtpSend(next);
+            return next;
+          }}
+          onVerified={() => {
+            setOtpSend(null);
+            onForgotPinReset();
+          }}
+          onClose={() => setOtpSend(null)}
+        />
+      )}
     </div>
   );
 }

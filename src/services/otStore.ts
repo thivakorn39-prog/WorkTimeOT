@@ -325,6 +325,8 @@ export function subscribeFirestoreEmployees(
           id: d.id,
           name: String(data.name ?? '').trim(),
           phone,
+          email: typeof data.email === 'string' && data.email.trim() ? data.email.trim().toLowerCase() : undefined,
+          emailVerified: Boolean(data.emailVerified),
           createdAt: Number(data.createdAt ?? Date.now()),
           updatedAt: Number(data.updatedAt ?? Date.now()),
         };
@@ -339,19 +341,32 @@ export async function firestoreUpsertEmployee(
   db: Firestore,
   name: string,
   phone: string,
-  existingCreatedAt?: number
+  existingCreatedAt?: number,
+  options?: { email?: string; emailVerified?: boolean }
 ): Promise<Employee> {
   const cleanPhone = normalizePhone(phone);
   const cleanName = name.trim().slice(0, 80);
   const now = Date.now();
-  const payload = {
+  const payload: Record<string, unknown> = {
     name: cleanName,
     phone: cleanPhone,
     createdAt: existingCreatedAt ?? now,
     updatedAt: Math.max(now, existingCreatedAt ?? now),
   };
+  const cleanEmail = options?.email?.trim().toLowerCase();
+  if (cleanEmail) {
+    payload.email = cleanEmail;
+    payload.emailVerified = Boolean(options?.emailVerified);
+  }
   await setDoc(doc(db, EMPLOYEES_COLLECTION, cleanPhone), payload);
-  return { id: cleanPhone, ...payload };
+  return {
+    id: cleanPhone,
+    name: cleanName,
+    phone: cleanPhone,
+    ...(cleanEmail ? { email: cleanEmail, emailVerified: Boolean(options?.emailVerified) } : {}),
+    createdAt: Number(payload.createdAt),
+    updatedAt: Number(payload.updatedAt),
+  };
 }
 
 export async function firestoreDeleteEmployee(db: Firestore, phone: string): Promise<void> {
@@ -444,6 +459,15 @@ export async function firestoreSaveSettings(db: Firestore, settings: AppSettings
   };
   if (settings.adminPasswordHash) {
     clean.adminPasswordHash = settings.adminPasswordHash;
+  }
+  if (settings.emailjsServiceId?.trim()) {
+    clean.emailjsServiceId = settings.emailjsServiceId.trim().slice(0, 120);
+  }
+  if (settings.emailjsTemplateId?.trim()) {
+    clean.emailjsTemplateId = settings.emailjsTemplateId.trim().slice(0, 120);
+  }
+  if (settings.emailjsPublicKey?.trim()) {
+    clean.emailjsPublicKey = settings.emailjsPublicKey.trim().slice(0, 120);
   }
   await setDoc(doc(db, SETTINGS_COLLECTION, SETTINGS_DOC_ID), clean, { merge: true });
 }

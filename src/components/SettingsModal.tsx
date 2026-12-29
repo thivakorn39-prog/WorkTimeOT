@@ -9,6 +9,7 @@ import {
   Download,
   Edit3,
   KeyRound,
+  Mail,
   Moon,
   Phone,
   Sun,
@@ -27,12 +28,8 @@ import type {
   SyncStatus,
 } from '../types/ot';
 import { formatHours, parseFirebaseConfigSnippet, round2 } from '../utils/time';
-import {
-  formatPhoneDisplay,
-  hashAdminPassword,
-  isValidPhone,
-  normalizePhone,
-} from '../utils/auth';
+import { formatPhoneDisplay, hashAdminPassword, isValidPhone, normalizePhone } from '../utils/auth';
+import { maskEmailHint } from '../services/otpService';
 import { TimePicker24 } from './TimePicker24';
 import { RateSelector } from './RateSelector';
 
@@ -490,9 +487,17 @@ export function SettingsModal({
                                       <div className="truncate text-sm font-bold text-slate-900 dark:text-white">
                                         {emp.name}
                                       </div>
-                                      <div className="font-num flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-                                        <Phone className="h-3 w-3" />
-                                        {formatPhoneDisplay(emp.phone)}
+                                      <div className="font-num flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
+                                        <span className="flex items-center gap-1">
+                                          <Phone className="h-3 w-3" />
+                                          {formatPhoneDisplay(emp.phone)}
+                                        </span>
+                                        {emp.email && (
+                                          <span className="flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400">
+                                            <Mail className="h-3 w-3" />
+                                            {maskEmailHint(emp.email)}
+                                          </span>
+                                        )}
                                       </div>
                                     </div>
                                   </div>
@@ -636,6 +641,51 @@ export function SettingsModal({
                       {savingPwd ? 'กำลังบันทึก...' : 'บันทึกรหัสผ่านใหม่'}
                     </button>
                   </form>
+
+                  {/* EmailJS OTP Delivery Configuration */}
+                  <div className="rounded-2xl border border-blue-200/80 bg-blue-50/50 p-4 dark:border-sky-500/30 dark:bg-sky-950/20">
+                    <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+                      <Mail className="h-4 w-4 text-blue-600 dark:text-sky-400" />
+                      ตั้งค่าส่งรหัส OTP ทางอีเมลจริง (EmailJS — ฟรี)
+                    </h3>
+                    <p className="mt-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+                      ถ้าเว้นว่างไว้ ระบบจะทำงานใน <strong>โหมดทดสอบ OTP</strong> (แสดงรหัส 6 หลักบนหน้าจอ) — เมื่อกรอกค่าจาก{' '}
+                      <span className="font-semibold">emailjs.com</span> (Template ใช้ตัวแปร{' '}
+                      <code className="font-mono">{'{{to_email}}'}</code>,{' '}
+                      <code className="font-mono">{'{{otp_code}}'}</code>,{' '}
+                      <code className="font-mono">{'{{to_name}}'}</code>,{' '}
+                      <code className="font-mono">{'{{purpose_text}}'}</code>) ระบบจะส่งเข้าอีเมลจริงทันที
+                    </p>
+                    <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      <input
+                        type="text"
+                        value={draftSettings.emailjsServiceId ?? ''}
+                        onChange={(e) =>
+                          setDraftSettings({ ...draftSettings, emailjsServiceId: e.target.value })
+                        }
+                        placeholder="Service ID"
+                        className="font-mono rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:bg-slate-900"
+                      />
+                      <input
+                        type="text"
+                        value={draftSettings.emailjsTemplateId ?? ''}
+                        onChange={(e) =>
+                          setDraftSettings({ ...draftSettings, emailjsTemplateId: e.target.value })
+                        }
+                        placeholder="Template ID"
+                        className="font-mono rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:bg-slate-900"
+                      />
+                      <input
+                        type="text"
+                        value={draftSettings.emailjsPublicKey ?? ''}
+                        onChange={(e) =>
+                          setDraftSettings({ ...draftSettings, emailjsPublicKey: e.target.value })
+                        }
+                        placeholder="Public Key"
+                        className="font-mono rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:bg-slate-900"
+                      />
+                    </div>
+                  </div>
 
                   {/* General app defaults */}
                   <div className="space-y-4">

@@ -334,19 +334,25 @@ export default function App() {
     }
   };
 
-  const handleSelfRegister = async (name: string, phone: string) => {
+  const handleSelfRegister = async (name: string, phone: string, email: string) => {
     const cleanPhone = normalizePhone(phone);
     const cleanName = name.trim();
+    const cleanEmail = email.trim().toLowerCase();
     const now = Date.now();
     let created: Employee;
 
     if (syncMode === 'firebase' && dbRef.current) {
-      created = await firestoreUpsertEmployee(dbRef.current, cleanName, cleanPhone);
+      created = await firestoreUpsertEmployee(dbRef.current, cleanName, cleanPhone, undefined, {
+        email: cleanEmail,
+        emailVerified: true,
+      });
     } else {
       created = {
         id: cleanPhone,
         name: cleanName,
         phone: cleanPhone,
+        email: cleanEmail,
+        emailVerified: true,
         createdAt: now,
         updatedAt: now,
       };
@@ -368,7 +374,56 @@ export default function App() {
     setQuickLockConfig(null);
     setIsAppLocked(false);
     setShowPinSetup(true);
-    showToast(`สมัครสมาชิกสำเร็จ ยินดีต้อนรับ ${cleanName}`, 'ok');
+    showToast(`ยืนยัน OTP และสมัครสมาชิกสำเร็จ!`, 'ok');
+  };
+
+  const handleBindEmailAndLogin = async (emp: Employee, email: string) => {
+    const cleanPhone = normalizePhone(emp.phone);
+    const cleanEmail = email.trim().toLowerCase();
+    let updated: Employee;
+
+    if (syncMode === 'firebase' && dbRef.current) {
+      updated = await firestoreUpsertEmployee(
+        dbRef.current,
+        emp.name,
+        cleanPhone,
+        emp.createdAt,
+        { email: cleanEmail, emailVerified: true }
+      );
+    } else {
+      updated = {
+        ...emp,
+        email: cleanEmail,
+        emailVerified: true,
+        updatedAt: Date.now(),
+      };
+    }
+
+    setEmployees((prev) => {
+      const next = prev.map((e) => (normalizePhone(e.phone) === cleanPhone ? updated : e));
+      if (syncMode === 'local') saveLocalEmployees(next);
+      return next;
+    });
+
+    markDeviceRegistered(cleanPhone);
+    setDeviceRegisteredPhone(cleanPhone);
+    saveSessionPhone(cleanPhone);
+    setSessionPhone(cleanPhone);
+    setQuickLockConfig(loadQuickLockConfig(cleanPhone));
+    setIsAppLocked(false);
+    setShowPinSetup(true);
+    showToast(`ผูกอีเมลและยืนยัน OTP สำเร็จ!`, 'ok');
+  };
+
+  const handleRecoverSuccess = (emp: Employee) => {
+    const cleanPhone = normalizePhone(emp.phone);
+    markDeviceRegistered(cleanPhone);
+    setDeviceRegisteredPhone(cleanPhone);
+    saveSessionPhone(cleanPhone);
+    setSessionPhone(cleanPhone);
+    setIsAppLocked(false);
+    setShowPinSetup(true);
+    showToast(`ยืนยัน OTP สำเร็จ กรุณาตั้งรหัส PIN ใหม่`, 'ok');
   };
 
   const handleLogout = () => {
@@ -412,7 +467,10 @@ export default function App() {
         dbRef.current,
         name,
         cleanNew,
-        cleanOld === cleanNew ? existing?.createdAt : undefined
+        cleanOld === cleanNew ? existing?.createdAt : undefined,
+        existing?.email
+          ? { email: existing.email, emailVerified: existing.emailVerified }
+          : undefined
       );
       if (cleanOld !== cleanNew) {
         await firestoreDeleteEmployee(dbRef.current, cleanOld);
@@ -426,6 +484,9 @@ export default function App() {
             id: cleanNew,
             name: name.trim(),
             phone: cleanNew,
+            ...(existing?.email
+              ? { email: existing.email, emailVerified: existing.emailVerified }
+              : {}),
             createdAt: existing?.createdAt ?? now,
             updatedAt: now,
           })
@@ -973,12 +1034,15 @@ export default function App() {
       ) : !currentEmployee ? (
         <LoginScreen
           employees={employees}
+          settings={settings}
           syncMode={syncMode}
           samplePhone={syncMode === 'local' ? SAMPLE_EMPLOYEE_PHONE : undefined}
           deviceRegisteredPhone={deviceRegisteredPhone}
           firebaseError={firebaseError}
           onLogin={handleLogin}
           onRegister={handleSelfRegister}
+          onBindEmailAndLogin={handleBindEmailAndLogin}
+          onRecoverSuccess={handleRecoverSuccess}
           onOpenAdminSettings={requestOpenAdminSettings}
           onOpenInstall={handleTriggerInstall}
           isInstalled={isInstalled}
@@ -1006,6 +1070,7 @@ export default function App() {
       ) : isAppLocked && quickLockConfig ? (
         <AppLockScreen
           employee={currentEmployee}
+          settings={settings}
           lockConfig={quickLockConfig}
           autoBiometricReady={!showSplash}
           onUnlock={(updatedConfig) => {
@@ -1014,6 +1079,11 @@ export default function App() {
               showToast('เปิดใช้สแกนลายนิ้วมือ / ใบหน้าเรียบร้อยแล้ว!', 'ok');
             }
             setIsAppLocked(false);
+          }}
+          onForgotPinReset={() => {
+            setIsAppLocked(false);
+            setShowPinSetup(true);
+            showToast('ยืนยัน OTP สำเร็จ กรุณาตั้งรหัส PIN ใหม่', 'ok');
           }}
           onLogout={handleLogout}
         />
