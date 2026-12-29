@@ -20,6 +20,8 @@ const LOCAL_SETTINGS_KEY = 'worktime_ot_settings_v1';
 const LOCAL_EMPLOYEES_KEY = 'worktime_ot_employees_v1';
 const LOCAL_SEEDED_KEY = 'worktime_ot_seeded_v1';
 const SESSION_PHONE_KEY = 'worktime_ot_session_phone_v1';
+const DEVICE_REGISTERED_KEY = 'worktime_ot_device_registered_v1';
+const PIN_PROMPT_DISMISSED_KEY = 'worktime_ot_pin_prompt_dismissed_v1';
 
 export const ENTRIES_COLLECTION = 'otEntries';
 export const EMPLOYEES_COLLECTION = 'employees';
@@ -136,6 +138,46 @@ export function saveSessionPhone(phone: string): void {
 
 export function clearSessionPhone(): void {
   localStorage.removeItem(SESSION_PHONE_KEY);
+}
+
+// Device registration & PIN prompt markers
+export function getDeviceRegisteredPhone(): string | null {
+  try {
+    const val = localStorage.getItem(DEVICE_REGISTERED_KEY);
+    return val ? normalizePhone(val) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function markDeviceRegistered(phone: string): void {
+  try {
+    localStorage.setItem(DEVICE_REGISTERED_KEY, normalizePhone(phone));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function hasDismissedPinPrompt(phone: string): boolean {
+  try {
+    const raw = localStorage.getItem(PIN_PROMPT_DISMISSED_KEY);
+    if (!raw) return false;
+    const map = JSON.parse(raw) as Record<string, boolean>;
+    return Boolean(map[normalizePhone(phone)]);
+  } catch {
+    return false;
+  }
+}
+
+export function markDismissedPinPrompt(phone: string): void {
+  try {
+    const raw = localStorage.getItem(PIN_PROMPT_DISMISSED_KEY);
+    const map: Record<string, boolean> = raw ? JSON.parse(raw) : {};
+    map[normalizePhone(phone)] = true;
+    localStorage.setItem(PIN_PROMPT_DISMISSED_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 // Local Employees

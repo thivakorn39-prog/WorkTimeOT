@@ -48,10 +48,14 @@ import {
   firestoreSaveSettings,
   firestoreUpdateEntry,
   firestoreUpsertEmployee,
+  getDeviceRegisteredPhone,
+  hasDismissedPinPrompt,
   loadLocalEmployees,
   loadLocalEntries,
   loadLocalSettings,
   loadSessionPhone,
+  markDeviceRegistered,
+  markDismissedPinPrompt,
   normalizeEntryInput,
   saveLocalEmployees,
   saveLocalEntries,
@@ -80,6 +84,8 @@ import { LoginScreen } from './components/LoginScreen';
 import { AdminPinModal } from './components/AdminPinModal';
 import { AppLockScreen } from './components/AppLockScreen';
 import { QuickLockModal } from './components/QuickLockModal';
+import { SplashScreen } from './components/SplashScreen';
+import { PinSetupScreen } from './components/PinSetupScreen';
 import {
   AUTO_LOCK_IDLE_MS,
   loadQuickLockConfig,
@@ -130,6 +136,11 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
   const [quickLockOpen, setQuickLockOpen] = useState(false);
+  const [showSplash, setShowSplash] = useState(true);
+  const [showPinSetup, setShowPinSetup] = useState(false);
+  const [deviceRegisteredPhone, setDeviceRegisteredPhone] = useState<string | null>(() =>
+    getDeviceRegisteredPhone() ?? loadSessionPhone()
+  );
   const [quickLockConfig, setQuickLockConfig] = useState<QuickLockConfig | null>(() => {
     const p = loadSessionPhone();
     return p ? loadQuickLockConfig(p) : null;
@@ -309,17 +320,62 @@ export default function App() {
 
   const handleLogin = (emp: Employee) => {
     const cleanPhone = normalizePhone(emp.phone);
+    markDeviceRegistered(cleanPhone);
+    setDeviceRegisteredPhone(cleanPhone);
     saveSessionPhone(cleanPhone);
     setSessionPhone(cleanPhone);
-    setQuickLockConfig(loadQuickLockConfig(cleanPhone));
+    const existingLock = loadQuickLockConfig(cleanPhone);
+    setQuickLockConfig(existingLock);
     setIsAppLocked(false);
-    showToast(`ยินดีต้อนรับ ${emp.name}`, 'ok');
+    if (!existingLock && !hasDismissedPinPrompt(cleanPhone)) {
+      setShowPinSetup(true);
+    } else {
+      showToast(`ยินดีต้อนรับ ${emp.name}`, 'ok');
+    }
+  };
+
+  const handleSelfRegister = async (name: string, phone: string) => {
+    const cleanPhone = normalizePhone(phone);
+    const cleanName = name.trim();
+    const now = Date.now();
+    let created: Employee;
+
+    if (syncMode === 'firebase' && dbRef.current) {
+      created = await firestoreUpsertEmployee(dbRef.current, cleanName, cleanPhone);
+    } else {
+      created = {
+        id: cleanPhone,
+        name: cleanName,
+        phone: cleanPhone,
+        createdAt: now,
+        updatedAt: now,
+      };
+    }
+
+    setEmployees((prev) => {
+      const exists = prev.some((e) => normalizePhone(e.phone) === cleanPhone);
+      const next = exists
+        ? prev.map((e) => (normalizePhone(e.phone) === cleanPhone ? created : e))
+        : [...prev, created].sort((a, b) => a.name.localeCompare(b.name));
+      if (syncMode === 'local') saveLocalEmployees(next);
+      return next;
+    });
+
+    markDeviceRegistered(cleanPhone);
+    setDeviceRegisteredPhone(cleanPhone);
+    saveSessionPhone(cleanPhone);
+    setSessionPhone(cleanPhone);
+    setQuickLockConfig(null);
+    setIsAppLocked(false);
+    setShowPinSetup(true);
+    showToast(`สมัครสมาชิกสำเร็จ ยินดีต้อนรับ ${cleanName}`, 'ok');
   };
 
   const handleLogout = () => {
     clearSessionPhone();
     setSessionPhone(null);
     setIsAppLocked(false);
+    setShowPinSetup(false);
     showToast('ออกจากระบบเรียบร้อยแล้ว', 'info');
   };
 
@@ -899,6 +955,12 @@ export default function App() {
 
   return (
     <>
+      <AnimatePresence>
+        {showSplash && (
+          <SplashScreen key="splash" onFinish={() => setShowSplash(false)} />
+        )}
+      </AnimatePresence>
+
       {waitingForSessionVerify ? (
         <div className="hero-mesh flex min-h-dvh flex-col items-center justify-center gap-3 text-white">
           <img
@@ -913,17 +975,46 @@ export default function App() {
           employees={employees}
           syncMode={syncMode}
           samplePhone={syncMode === 'local' ? SAMPLE_EMPLOYEE_PHONE : undefined}
+          deviceRegisteredPhone={deviceRegisteredPhone}
           firebaseError={firebaseError}
           onLogin={handleLogin}
+          onRegister={handleSelfRegister}
           onOpenAdminSettings={requestOpenAdminSettings}
           onOpenInstall={handleTriggerInstall}
           isInstalled={isInstalled}
+        />
+      ) : showPinSetup ? (
+        <PinSetupScreen
+          employee={currentEmployee}
+          onComplete={(cfg) => {
+            setQuickLockConfig(cfg);
+            setShowPinSetup(false);
+            setIsAppLocked(false);
+            showToast(
+              cfg.biometricEnabled
+                ? 'ตั้งค่า PIN และสแกนลายนิ้วมือ / ใบหน้าเรียบร้อยแล้ว!'
+                : 'ตั้งรหัส PIN 6 หลักเรียบร้อยแล้ว!',
+              'ok'
+            );
+          }}
+          onSkip={() => {
+            markDismissedPinPrompt(currentEmployee.phone);
+            setShowPinSetup(false);
+            showToast(`ยินดีต้อนรับ ${currentEmployee.name} (ตั้งค่า PIN ทีหลังได้ที่ไอคอนโล่ด้านบน)`, 'info');
+          }}
         />
       ) : isAppLocked && quickLockConfig ? (
         <AppLockScreen
           employee={currentEmployee}
           lockConfig={quickLockConfig}
-          onUnlock={() => setIsAppLocked(false)}
+          autoBiometricReady={!showSplash}
+          onUnlock={(updatedConfig) => {
+            if (updatedConfig) {
+              setQuickLockConfig(updatedConfig);
+              showToast('เปิดใช้สแกนลายนิ้วมือ / ใบหน้าเรียบร้อยแล้ว!', 'ok');
+            }
+            setIsAppLocked(false);
+          }}
           onLogout={handleLogout}
         />
       ) : (

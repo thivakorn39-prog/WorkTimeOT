@@ -4,7 +4,10 @@ import { Delete, Fingerprint, LogOut, ShieldCheck } from 'lucide-react';
 import type { Employee } from '../types/ot';
 import {
   PIN_LENGTH,
+  isBiometricAvailable,
   maskPhoneDisplay,
+  registerBiometricCredential,
+  saveQuickLockConfig,
   verifyBiometricCredential,
   verifyPin,
   type QuickLockConfig,
@@ -13,7 +16,8 @@ import {
 interface AppLockScreenProps {
   employee: Employee;
   lockConfig: QuickLockConfig;
-  onUnlock: () => void;
+  autoBiometricReady?: boolean;
+  onUnlock: (updatedConfig?: QuickLockConfig) => void;
   onLogout: () => void;
 }
 
@@ -26,11 +30,15 @@ const KEYPAD_ROWS = [
 export function AppLockScreen({
   employee,
   lockConfig,
+  autoBiometricReady = true,
   onUnlock,
   onLogout,
 }: AppLockScreenProps) {
   const [pin, setPin] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
+  const [enrollAfterUnlock, setEnrollAfterUnlock] = useState(false);
+  const [biometricSupported, setBiometricSupported] = useState<boolean | null>(null);
   const [shakeKey, setShakeKey] = useState(0);
   const [attempts, setAttempts] = useState(0);
   const [verifying, setVerifying] = useState(false);
@@ -38,33 +46,57 @@ export function AppLockScreen({
 
   const hasBiometric = Boolean(lockConfig.biometricEnabled && lockConfig.credentialId);
 
-  const handleBiometric = useCallback(async () => {
-    if (!hasBiometric || !lockConfig.credentialId || verifying) return;
-    setError(null);
-    setVerifying(true);
-    try {
-      const ok = await verifyBiometricCredential(lockConfig.credentialId);
-      if (ok) {
-        onUnlock();
-      } else {
-        setError('ยืนยันตัวตนไม่สำเร็จ กรุณาลองใหม่หรือใส่ PIN');
-      }
-    } catch {
-      setError('ยกเลิกหรือไม่สามารถสแกนได้ กรุณาใส่รหัส PIN 6 หลัก');
-    } finally {
-      setVerifying(false);
-    }
-  }, [hasBiometric, lockConfig.credentialId, onUnlock, verifying]);
-
-  // Try biometric once automatically when opening the locked app (just like a banking app)
   useEffect(() => {
-    if (!hasBiometric || autoTriedRef.current) return;
+    isBiometricAvailable().then(setBiometricSupported);
+  }, []);
+
+  const handleBiometric = useCallback(async () => {
+    if (verifying) return;
+    setError(null);
+    setInfoMsg(null);
+
+    // Case 1: Already enrolled -> trigger scan immediately
+    if (hasBiometric && lockConfig.credentialId) {
+      setVerifying(true);
+      try {
+        const ok = await verifyBiometricCredential(lockConfig.credentialId);
+        if (ok) {
+          onUnlock();
+        } else {
+          setError('ยืนยันตัวตนไม่สำเร็จ กรุณาลองใหม่หรือใส่ PIN');
+        }
+      } catch {
+        setError('ยกเลิกหรือไม่สามารถสแกนได้ กรุณาใส่รหัส PIN 6 หลัก');
+      } finally {
+        setVerifying(false);
+      }
+      return;
+    }
+
+    // Case 2: Device supports biometrics, just not enabled yet -> let user verify PIN once to enroll!
+    if (biometricSupported) {
+      setEnrollAfterUnlock(true);
+      setInfoMsg('ใส่ PIN 6 หลักเพื่อปลดล็อกและเปิดใช้สแกนลายนิ้วมือ / ใบหน้าทันที');
+      return;
+    }
+
+    // Case 3: Not supported on this browser / non-HTTPS context
+    setError(
+      window.isSecureContext
+        ? 'อุปกรณ์หรือเบราว์เซอร์นี้ยังไม่รองรับการสแกนลายนิ้วมือ/ใบหน้า (ตรวจสอบการตั้งค่าเครื่อง)'
+        : 'ต้องเปิดเว็บผ่าน HTTPS (เช่นลิงก์ Render) จึงจะใช้งานสแกนลายนิ้วมือ / ใบหน้าได้'
+    );
+  }, [biometricSupported, hasBiometric, lockConfig.credentialId, onUnlock, verifying]);
+
+  // Try biometric once automatically after splash finishes (just like a banking app)
+  useEffect(() => {
+    if (!hasBiometric || !autoBiometricReady || autoTriedRef.current) return;
     autoTriedRef.current = true;
     const t = window.setTimeout(() => {
       handleBiometric();
-    }, 350);
+    }, 300);
     return () => window.clearTimeout(t);
-  }, [hasBiometric, handleBiometric]);
+  }, [hasBiometric, autoBiometricReady, handleBiometric]);
 
   const checkPin = useCallback(
     async (candidate: string) => {
@@ -73,6 +105,25 @@ export function AppLockScreen({
       try {
         const ok = await verifyPin(candidate, employee.phone, lockConfig.pinHash);
         if (ok) {
+          if (enrollAfterUnlock) {
+            try {
+              setInfoMsg('กรุณาสแกนลายนิ้วมือ / ใบหน้าเพื่อเปิดใช้งาน...');
+              const credId = await registerBiometricCredential(employee.phone, employee.name);
+              const next: QuickLockConfig = {
+                ...lockConfig,
+                biometricEnabled: true,
+                credentialId: credId,
+                updatedAt: Date.now(),
+              };
+              saveQuickLockConfig(next);
+              onUnlock(next);
+              return;
+            } catch {
+              // Still unlock cleanly even if user cancels biometric enrollment
+              onUnlock();
+              return;
+            }
+          }
           onUnlock();
           return;
         }
@@ -89,7 +140,7 @@ export function AppLockScreen({
         setVerifying(false);
       }
     },
-    [attempts, employee.phone, lockConfig.pinHash, onUnlock]
+    [attempts, employee.name, employee.phone, enrollAfterUnlock, lockConfig, onUnlock]
   );
 
   const appendDigit = useCallback(
@@ -194,16 +245,24 @@ export function AppLockScreen({
           })}
         </motion.div>
 
-        <div className="mt-3 min-h-[20px]">
-          {error && (
+        <div className="mt-3 min-h-[28px] px-1">
+          {error ? (
             <motion.p
               initial={{ opacity: 0, y: -4 }}
               animate={{ opacity: 1, y: 0 }}
-              className="rounded-full bg-rose-500/25 px-3 py-1 text-[11px] font-bold text-rose-100 ring-1 ring-rose-300/40"
+              className="rounded-xl bg-rose-500/25 px-3 py-1 text-[11px] font-bold text-rose-100 ring-1 ring-rose-300/40"
             >
               {error}
             </motion.p>
-          )}
+          ) : infoMsg ? (
+            <motion.p
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="rounded-xl bg-emerald-500/25 px-3 py-1 text-[11px] font-bold text-emerald-100 ring-1 ring-emerald-300/40"
+            >
+              {infoMsg}
+            </motion.p>
+          ) : null}
         </div>
       </div>
 
@@ -226,24 +285,32 @@ export function AppLockScreen({
           </div>
         ))}
 
-        {/* Bottom row: Biometric | 0 | Delete */}
+        {/* Bottom row: Fingerprint (ALWAYS visible!) | 0 | Delete */}
         <div className="grid grid-cols-3 place-items-center gap-4">
-          {hasBiometric ? (
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.9 }}
-              disabled={verifying}
-              onClick={handleBiometric}
-              title="สแกนลายนิ้วมือ / ใบหน้า"
-              aria-label="สแกนลายนิ้วมือหรือใบหน้า"
-              className="flex h-[70px] w-[70px] flex-col items-center justify-center rounded-full border border-emerald-300/40 bg-emerald-400/20 text-emerald-100 shadow-lg backdrop-blur-md transition hover:bg-emerald-400/30 active:bg-emerald-400/40"
-            >
-              <Fingerprint className="h-7 w-7" />
-              <span className="mt-0.5 text-[9px] font-bold">สแกน</span>
-            </motion.button>
-          ) : (
-            <div className="h-[70px] w-[70px]" />
-          )}
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.9 }}
+            disabled={verifying}
+            onClick={handleBiometric}
+            title={
+              hasBiometric
+                ? 'สแกนลายนิ้วมือ / ใบหน้า'
+                : 'เปิดใช้สแกนลายนิ้วมือ / ใบหน้า'
+            }
+            aria-label="สแกนลายนิ้วมือหรือใบหน้า"
+            className={`flex h-[70px] w-[70px] flex-col items-center justify-center rounded-full border shadow-lg backdrop-blur-md transition disabled:opacity-50 ${
+              hasBiometric
+                ? 'border-emerald-300/60 bg-emerald-400/25 text-emerald-100 hover:bg-emerald-400/35'
+                : biometricSupported
+                ? 'border-sky-300/50 bg-sky-400/20 text-sky-100 hover:bg-sky-400/30'
+                : 'border-white/20 bg-white/10 text-white/60 hover:bg-white/15'
+            }`}
+          >
+            <Fingerprint className="h-7 w-7" />
+            <span className="mt-0.5 text-[9px] font-bold">
+              {hasBiometric ? 'สแกน' : biometricSupported ? 'เปิดสแกน' : 'สแกน'}
+            </span>
+          </motion.button>
 
           <motion.button
             type="button"
