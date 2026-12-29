@@ -1,0 +1,1270 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  Calendar as CalendarIcon,
+  CheckCircle2,
+  Clock3,
+  Cloud,
+  CloudOff,
+  Download,
+  List,
+  LogOut,
+  Moon,
+  PlusCircle,
+  Search,
+  Settings,
+  Sun,
+  Undo2,
+  X,
+} from 'lucide-react';
+import type { Firestore } from 'firebase/firestore';
+import {
+  OT_RATES,
+  type AppSettings,
+  type Employee,
+  type FirebaseConfigInput,
+  type OTEntry,
+  type OTRate,
+  type SyncMode,
+  type SyncStatus,
+} from './types/ot';
+import {
+  clearFirebaseConfigFromStorage,
+  getActiveFirebaseConfig,
+  initFirebaseClient,
+  resetFirebaseClient,
+  saveFirebaseConfigToStorage,
+} from './lib/firebase';
+import {
+  SAMPLE_EMPLOYEE_PHONE,
+  clearSessionPhone,
+  firestoreAddEntries,
+  firestoreDeleteEmployee,
+  firestoreDeleteEntry,
+  firestoreRestoreEntry,
+  firestoreSaveSettings,
+  firestoreUpdateEntry,
+  firestoreUpsertEmployee,
+  loadLocalEmployees,
+  loadLocalEntries,
+  loadLocalSettings,
+  loadSessionPhone,
+  normalizeEntryInput,
+  saveLocalEmployees,
+  saveLocalEntries,
+  saveLocalSettings,
+  saveSessionPhone,
+  subscribeFirestoreEmployees,
+  subscribeFirestoreEntries,
+  subscribeFirestoreSettings,
+} from './services/otStore';
+import {
+  exportEntriesToCSV,
+  formatDateThai,
+  getCurrentMonthISO,
+  getTodayISO,
+  shiftMonthISO,
+} from './utils/time';
+import { formatPhoneDisplay, normalizePhone } from './utils/auth';
+import { SummaryHero } from './components/SummaryHero';
+import { OTEntryForm } from './components/OTEntryForm';
+import { DayGroupCard } from './components/DayGroupCard';
+import { MonthlyCalendar } from './components/MonthlyCalendar';
+import { SettingsModal } from './components/SettingsModal';
+import { InstallGuideModal } from './components/InstallGuideModal';
+import { LoginScreen } from './components/LoginScreen';
+import { AdminPinModal } from './components/AdminPinModal';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+interface ToastState {
+  id: number;
+  message: string;
+  tone: 'ok' | 'info' | 'err';
+  undoEntry?: OTEntry;
+}
+
+type MobileTab = 'record' | 'list' | 'calendar';
+type DesktopView = 'list' | 'calendar';
+
+export default function App() {
+  const [entries, setEntries] = useState<OTEntry[]>([]);
+  const [employees, setEmployees] = useState<Employee[]>([]);
+  const [sessionPhone, setSessionPhone] = useState<string | null>(() => loadSessionPhone());
+  const [employeesLoaded, setEmployeesLoaded] = useState(false);
+
+  const [settings, setSettings] = useState<AppSettings>(() => loadLocalSettings());
+  const [selectedDate, setSelectedDate] = useState<string>(() => getTodayISO());
+  const [monthISO, setMonthISO] = useState<string>(() => getCurrentMonthISO());
+  const [rateFilter, setRateFilter] = useState<'all' | OTRate>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [desktopView, setDesktopView] = useState<DesktopView>('list');
+  const [mobileTab, setMobileTab] = useState<MobileTab>(() => {
+    const param = new URLSearchParams(window.location.search).get('tab');
+    if (param === 'calendar' || param === 'record' || param === 'list') return param;
+    return 'record';
+  });
+
+  const [syncMode, setSyncMode] = useState<SyncMode>('local');
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>('local');
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [configSource, setConfigSource] = useState<'env' | 'storage' | 'none'>('none');
+  const [firebaseError, setFirebaseError] = useState<string | null>(null);
+  const dbRef = useRef<Firestore | null>(null);
+
+  const [adminPinOpen, setAdminPinOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [installOpen, setInstallOpen] = useState(false);
+  const [highlightKey, setHighlightKey] = useState(0);
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [isInstalled, setIsInstalled] = useState(false);
+
+  const showToast = useCallback(
+    (message: string, tone: ToastState['tone'] = 'ok', undoEntry?: OTEntry) => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      setToast({ id: Date.now(), message, tone, undoEntry });
+      toastTimerRef.current = window.setTimeout(() => setToast(null), undoEntry ? 5000 : 2800);
+    },
+    []
+  );
+
+  // Dark / Light mode sync
+  useEffect(() => {
+    const root = document.documentElement;
+    if (settings.theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+  }, [settings.theme]);
+
+  // PWA install prompt listener
+  useEffect(() => {
+    const checkStandalone =
+      window.matchMedia('(display-mode: standalone)').matches ||
+      (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
+    setIsInstalled(checkStandalone);
+
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setDeferredPrompt(e as BeforeInstallPromptEvent);
+    };
+    const onAppInstalled = () => {
+      setIsInstalled(true);
+      setDeferredPrompt(null);
+      showToast('ติดตั้ง WorkTime OT บนอุปกรณ์เรียบร้อยแล้ว!', 'ok');
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onAppInstalled);
+    };
+  }, [showToast]);
+
+  // Initialize Firebase or Local fallback
+  const connectWithConfig = useCallback(
+    (cfg: FirebaseConfigInput | null, source: 'env' | 'storage' | 'none') => {
+      setConfigSource(source);
+      setFirebaseError(null);
+      if (!cfg) {
+        dbRef.current = null;
+        setSyncMode('local');
+        setSyncStatus('local');
+        setActiveProjectId(null);
+        setEntries(loadLocalEntries());
+        setEmployees(loadLocalEmployees());
+        setSettings(loadLocalSettings());
+        setEmployeesLoaded(true);
+        return () => {};
+      }
+
+      setSyncMode('firebase');
+      setSyncStatus('connecting');
+      setActiveProjectId(cfg.projectId);
+      setEmployeesLoaded(false);
+
+      const { db } = initFirebaseClient(cfg);
+      dbRef.current = db;
+
+      const unsubEntries = subscribeFirestoreEntries(
+        db,
+        (items, fromCache) => {
+          setEntries(items);
+          setFirebaseError(null);
+          setSyncStatus(fromCache && !navigator.onLine ? 'offline' : 'connected');
+        },
+        (err) => {
+          setSyncStatus('error');
+          setFirebaseError(
+            `ไม่สามารถซิงก์ Firestore ได้: ${err.message} (ตรวจสอบ Firestore Rules หรือการเชื่อมต่ออินเทอร์เน็ต)`
+          );
+        }
+      );
+
+      const unsubEmployees = subscribeFirestoreEmployees(
+        db,
+        (items) => {
+          setEmployees(items);
+          setEmployeesLoaded(true);
+        },
+        () => {
+          setEmployeesLoaded(true);
+        }
+      );
+
+      const unsubSettings = subscribeFirestoreSettings(db, (remoteSettings) => {
+        setSettings(remoteSettings);
+        saveLocalSettings(remoteSettings);
+      });
+
+      return () => {
+        unsubEntries();
+        unsubEmployees();
+        unsubSettings();
+      };
+    },
+    []
+  );
+
+  useEffect(() => {
+    const { config, source } = getActiveFirebaseConfig();
+    const cleanup = connectWithConfig(config, source);
+    return cleanup;
+  }, [connectWithConfig]);
+
+  // Resolve currently logged-in employee
+  const currentEmployee = useMemo(() => {
+    if (!sessionPhone) return null;
+    return employees.find((emp) => normalizePhone(emp.phone) === normalizePhone(sessionPhone)) ?? null;
+  }, [employees, sessionPhone]);
+
+  // If employee was removed after employees loaded, clear stale session
+  useEffect(() => {
+    if (employeesLoaded && sessionPhone && !currentEmployee) {
+      clearSessionPhone();
+      setSessionPhone(null);
+    }
+  }, [employeesLoaded, sessionPhone, currentEmployee]);
+
+  // Always require admin password before opening Settings
+  const requestOpenAdminSettings = () => {
+    setAdminPinOpen(true);
+  };
+
+  const handleLogin = (emp: Employee) => {
+    saveSessionPhone(emp.phone);
+    setSessionPhone(normalizePhone(emp.phone));
+    showToast(`ยินดีต้อนรับ ${emp.name}`, 'ok');
+  };
+
+  const handleLogout = () => {
+    clearSessionPhone();
+    setSessionPhone(null);
+    showToast('ออกจากระบบเรียบร้อยแล้ว', 'info');
+  };
+
+  // Employee CRUD (Admin only)
+  const handleAddEmployee = async (name: string, phone: string) => {
+    const cleanPhone = normalizePhone(phone);
+    if (syncMode === 'firebase' && dbRef.current) {
+      await firestoreUpsertEmployee(dbRef.current, name, cleanPhone);
+    } else {
+      const now = Date.now();
+      const newEmp: Employee = {
+        id: cleanPhone,
+        name: name.trim(),
+        phone: cleanPhone,
+        createdAt: now,
+        updatedAt: now,
+      };
+      setEmployees((prev) => {
+        const next = [...prev, newEmp].sort((a, b) => a.name.localeCompare(b.name));
+        saveLocalEmployees(next);
+        return next;
+      });
+    }
+    showToast(`เพิ่มพนักงาน "${name.trim()}" แล้ว`, 'ok');
+  };
+
+  const handleUpdateEmployee = async (oldPhone: string, name: string, newPhone: string) => {
+    const cleanOld = normalizePhone(oldPhone);
+    const cleanNew = normalizePhone(newPhone);
+    const existing = employees.find((e) => normalizePhone(e.phone) === cleanOld);
+
+    if (syncMode === 'firebase' && dbRef.current) {
+      await firestoreUpsertEmployee(
+        dbRef.current,
+        name,
+        cleanNew,
+        cleanOld === cleanNew ? existing?.createdAt : undefined
+      );
+      if (cleanOld !== cleanNew) {
+        await firestoreDeleteEmployee(dbRef.current, cleanOld);
+      }
+    } else {
+      const now = Date.now();
+      setEmployees((prev) => {
+        const next = prev
+          .filter((e) => normalizePhone(e.phone) !== cleanOld)
+          .concat({
+            id: cleanNew,
+            name: name.trim(),
+            phone: cleanNew,
+            createdAt: existing?.createdAt ?? now,
+            updatedAt: now,
+          })
+          .sort((a, b) => a.name.localeCompare(b.name));
+        saveLocalEmployees(next);
+        return next;
+      });
+    }
+
+    // Migrate OT entry ownership if phone changed
+    if (cleanOld !== cleanNew) {
+      const affected = entries.filter((e) => e.employeePhone === cleanOld);
+      if (syncMode === 'firebase' && dbRef.current) {
+        for (const item of affected) {
+          await firestoreUpdateEntry(dbRef.current, item.id, {
+            date: item.date,
+            startTime: item.startTime,
+            endTime: item.endTime,
+            overnight: item.overnight,
+            otRate: item.otRate,
+            hours: item.hours,
+            manualHours: item.manualHours,
+            note: item.note,
+            employeePhone: cleanNew,
+            employeeName: name.trim(),
+          });
+        }
+      } else {
+        setEntries((prev) => {
+          const next = prev.map((item) =>
+            item.employeePhone === cleanOld
+              ? { ...item, employeePhone: cleanNew, employeeName: name.trim(), updatedAt: Date.now() }
+              : item
+          );
+          saveLocalEntries(next);
+          return next;
+        });
+      }
+      if (sessionPhone === cleanOld) {
+        saveSessionPhone(cleanNew);
+        setSessionPhone(cleanNew);
+      }
+    }
+    showToast('แก้ไขข้อมูลพนักงานแล้ว', 'ok');
+  };
+
+  const handleDeleteEmployee = async (phone: string) => {
+    const cleanPhone = normalizePhone(phone);
+    if (syncMode === 'firebase' && dbRef.current) {
+      await firestoreDeleteEmployee(dbRef.current, cleanPhone);
+    } else {
+      setEmployees((prev) => {
+        const next = prev.filter((e) => normalizePhone(e.phone) !== cleanPhone);
+        saveLocalEmployees(next);
+        return next;
+      });
+    }
+    if (sessionPhone === cleanPhone) {
+      clearSessionPhone();
+      setSessionPhone(null);
+    }
+    showToast('ลบข้อมูลพนักงานแล้ว', 'info');
+  };
+
+  // Keep selected date month aligned when clicking calendar or adding
+  const handleSelectDate = (date: string) => {
+    setSelectedDate(date);
+    setMonthISO(date.slice(0, 7));
+  };
+
+  const handleAddForDate = (date: string) => {
+    handleSelectDate(date);
+    setMobileTab('record');
+    setHighlightKey((k) => k + 1);
+    if (window.innerWidth >= 1024) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  // CRUD operations scoped to currentEmployee
+  const handleSaveSlots = async (
+    slots: Array<Omit<OTEntry, 'id' | 'incentiveHours' | 'createdAt' | 'updatedAt'>>
+  ) => {
+    const tagged = slots.map((s) => ({
+      ...s,
+      employeePhone: currentEmployee?.phone,
+      employeeName: currentEmployee?.name,
+    }));
+    if (syncMode === 'firebase' && dbRef.current) {
+      await firestoreAddEntries(dbRef.current, tagged);
+    } else {
+      const now = Date.now();
+      const created: OTEntry[] = tagged.map((s, i) => ({
+        id: `local-${now}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+        ...normalizeEntryInput(s),
+        createdAt: now + i,
+        updatedAt: now + i,
+      }));
+      setEntries((prev) => {
+        const next = [...created, ...prev];
+        saveLocalEntries(next);
+        return next;
+      });
+    }
+    setMonthISO(slots[0].date.slice(0, 7));
+    showToast(
+      slots.length > 1
+        ? `บันทึกโอที ${slots.length} ช่วงเวลาเรียบร้อย`
+        : `บันทึกโอที ${slots[0].startTime}–${slots[0].endTime} เรียบร้อย`,
+      'ok'
+    );
+  };
+
+  const handleUpdateEntry = async (
+    id: string,
+    patch: Omit<OTEntry, 'id' | 'incentiveHours' | 'createdAt' | 'updatedAt'>
+  ) => {
+    const existing = entries.find((e) => e.id === id);
+    const tagged = {
+      ...patch,
+      employeePhone: existing?.employeePhone ?? currentEmployee?.phone,
+      employeeName: existing?.employeeName ?? currentEmployee?.name,
+    };
+    if (syncMode === 'firebase' && dbRef.current) {
+      await firestoreUpdateEntry(dbRef.current, id, tagged);
+    } else {
+      setEntries((prev) => {
+        const next = prev.map((e) =>
+          e.id === id
+            ? {
+                ...e,
+                ...normalizeEntryInput(tagged),
+                updatedAt: Date.now(),
+              }
+            : e
+        );
+        saveLocalEntries(next);
+        return next;
+      });
+    }
+    showToast('บันทึกการแก้ไขแล้ว', 'ok');
+  };
+
+  const handleDeleteEntry = async (entry: OTEntry) => {
+    if (syncMode === 'firebase' && dbRef.current) {
+      await firestoreDeleteEntry(dbRef.current, entry.id);
+    } else {
+      setEntries((prev) => {
+        const next = prev.filter((e) => e.id !== entry.id);
+        saveLocalEntries(next);
+        return next;
+      });
+    }
+    showToast(`ลบช่วง ${entry.startTime}–${entry.endTime} แล้ว`, 'info', entry);
+  };
+
+  const handleUndoDelete = async (entry: OTEntry) => {
+    if (syncMode === 'firebase' && dbRef.current) {
+      await firestoreRestoreEntry(dbRef.current, entry);
+    } else {
+      setEntries((prev) => {
+        const next = [entry, ...prev];
+        saveLocalEntries(next);
+        return next;
+      });
+    }
+    showToast('กู้คืนรายการเรียบร้อยแล้ว', 'ok');
+  };
+
+  const handleSaveSettings = async (next: AppSettings) => {
+    setSettings(next);
+    saveLocalSettings(next);
+    if (syncMode === 'firebase' && dbRef.current) {
+      try {
+        await firestoreSaveSettings(dbRef.current, next);
+      } catch {
+        // Keep local copy if remote write fails
+      }
+    }
+    showToast('บันทึกการตั้งค่าแล้ว', 'ok');
+  };
+
+  const handleToggleTheme = () => {
+    const nextTheme = settings.theme === 'dark' ? 'light' : 'dark';
+    const next = { ...settings, theme: nextTheme } as AppSettings;
+    setSettings(next);
+    saveLocalSettings(next);
+  };
+
+  const handleConnectFirebase = async (cfg: FirebaseConfigInput) => {
+    saveFirebaseConfigToStorage(cfg);
+    await resetFirebaseClient();
+    connectWithConfig(cfg, 'storage');
+    showToast(`เชื่อมต่อ Firebase (${cfg.projectId}) แล้ว`, 'ok');
+  };
+
+  const handleDisconnectFirebase = async () => {
+    clearFirebaseConfigFromStorage();
+    await resetFirebaseClient();
+    connectWithConfig(null, 'none');
+    showToast('สลับกลับเป็นโหมดเก็บข้อมูลในเครื่องแล้ว', 'info');
+  };
+
+  const handleImportEntries = async (imported: OTEntry[]) => {
+    const cleanItems = imported
+      .filter((e) => e && e.date && e.startTime && e.endTime)
+      .map((e) => ({
+        date: e.date,
+        startTime: e.startTime,
+        endTime: e.endTime,
+        overnight: Boolean(e.overnight),
+        otRate: (e.otRate === 1 || e.otRate === 3 ? e.otRate : 1.5) as OTRate,
+        hours: Number(e.hours) || 0,
+        manualHours: Boolean(e.manualHours),
+        note: typeof e.note === 'string' ? e.note : '',
+        employeePhone: e.employeePhone ? normalizePhone(e.employeePhone) : currentEmployee?.phone,
+        employeeName: e.employeeName ?? currentEmployee?.name,
+      }));
+
+    if (cleanItems.length === 0) return;
+
+    if (syncMode === 'firebase' && dbRef.current) {
+      await firestoreAddEntries(dbRef.current, cleanItems);
+    } else {
+      const now = Date.now();
+      const localCreated: OTEntry[] = cleanItems.map((s, idx) => ({
+        id: `imp-${now}-${idx}`,
+        ...normalizeEntryInput(s),
+        createdAt: now + idx,
+        updatedAt: now + idx,
+      }));
+      setEntries((prev) => {
+        const next = [...localCreated, ...prev];
+        saveLocalEntries(next);
+        return next;
+      });
+    }
+    showToast(`นำเข้าข้อมูล ${cleanItems.length} รายการแล้ว`, 'ok');
+  };
+
+  const handleClearLocalData = () => {
+    setEntries([]);
+    saveLocalEntries([]);
+    showToast('ล้างข้อมูลในเครื่องเรียบร้อยแล้ว', 'info');
+  };
+
+  const handleExportCSV = (scope: 'all' | 'current') => {
+    const dataset =
+      scope === 'all' ? entries : userEntries.filter((e) => e.date.startsWith(monthISO));
+    exportEntriesToCSV(
+      dataset,
+      scope === 'all'
+        ? `WorkTimeOT-ALL-${getTodayISO()}.csv`
+        : `WorkTimeOT-${currentEmployee?.phone ?? 'user'}-${monthISO}.csv`
+    );
+    showToast('ดาวน์โหลดไฟล์ CSV เรียบร้อย', 'ok');
+  };
+
+  const handleExportJSON = () => {
+    const blob = new Blob([JSON.stringify(entries, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `WorkTimeOT-backup-${getTodayISO()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('สำรองข้อมูล JSON เรียบร้อย', 'ok');
+  };
+
+  const handleTriggerInstall = async () => {
+    if (deferredPrompt) {
+      await deferredPrompt.prompt();
+      const choice = await deferredPrompt.userChoice;
+      if (choice.outcome === 'accepted') {
+        setDeferredPrompt(null);
+      }
+    } else {
+      setInstallOpen(true);
+    }
+  };
+
+  // Entries strictly scoped to logged-in employee
+  const userEntries = useMemo(() => {
+    if (!currentEmployee) return [];
+    const myPhone = normalizePhone(currentEmployee.phone);
+    return entries.filter((e) => e.employeePhone && normalizePhone(e.employeePhone) === myPhone);
+  }, [entries, currentEmployee]);
+
+  const monthEntries = useMemo(
+    () => userEntries.filter((e) => e.date.startsWith(monthISO)),
+    [userEntries, monthISO]
+  );
+
+  const filteredMonthEntries = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return monthEntries.filter((e) => {
+      if (rateFilter !== 'all' && e.otRate !== rateFilter) return false;
+      if (q) {
+        const hay = `${e.date} ${formatDateThai(e.date, 'full')} ${e.startTime} ${e.endTime} ${e.note ?? ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [monthEntries, rateFilter, searchQuery]);
+
+  const groupedByDate = useMemo(() => {
+    const map = new Map<string, OTEntry[]>();
+    for (const e of filteredMonthEntries) {
+      const list = map.get(e.date) ?? [];
+      list.push(e);
+      map.set(e.date, list);
+    }
+    return Array.from(map.entries()).sort((a, b) => b[0].localeCompare(a[0]));
+  }, [filteredMonthEntries]);
+
+  const existingEntriesForSelectedDate = useMemo(
+    () => userEntries.filter((e) => e.date === selectedDate),
+    [userEntries, selectedDate]
+  );
+
+  const syncBadge = {
+    connected: {
+      text: 'Firebase ออนไลน์',
+      dot: 'bg-emerald-500 animate-pulse',
+      cls: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30',
+    },
+    connecting: {
+      text: 'กำลังซิงก์...',
+      dot: 'bg-sky-500 animate-ping',
+      cls: 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30',
+    },
+    offline: {
+      text: 'ออฟไลน์ (แคช)',
+      dot: 'bg-amber-500',
+      cls: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30',
+    },
+    error: {
+      text: 'ซิงก์ผิดพลาด',
+      dot: 'bg-rose-500',
+      cls: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30',
+    },
+    local: {
+      text: 'โหมดเครื่อง (Local)',
+      dot: 'bg-amber-500',
+      cls: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30',
+    },
+  }[syncStatus];
+
+  const renderFilterToolbar = (isDesktop: boolean) => (
+    <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-slate-200/80 bg-white p-1 dark:border-slate-800 dark:bg-[#111a2d]">
+        {(['all', ...OT_RATES] as const).map((opt) => {
+          const active = rateFilter === opt;
+          return (
+            <button
+              key={String(opt)}
+              type="button"
+              onClick={() => setRateFilter(opt)}
+              className={`relative rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                active
+                  ? 'text-white'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+              }`}
+            >
+              {active && (
+                <motion.span
+                  layoutId={isDesktop ? 'rate-filter-desk' : 'rate-filter-mob'}
+                  transition={{ type: 'spring', stiffness: 450, damping: 32 }}
+                  className="absolute inset-0 -z-0 rounded-xl bg-slate-900 dark:bg-sky-500"
+                />
+              )}
+              <span className="font-num relative z-10">
+                {opt === 'all' ? 'ทั้งหมด' : `${opt}×`}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="flex items-center gap-2">
+        <div className="relative flex-1 sm:w-48">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="ค้นหาหมายเหตุ/วันที่..."
+            className="w-full rounded-xl border border-slate-200/80 bg-white py-2 pl-8 pr-7 text-xs text-slate-700 outline-none transition focus:border-blue-500 dark:border-slate-800 dark:bg-[#111a2d] dark:text-slate-200"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+              aria-label="ล้างคำค้นหา"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
+        {isDesktop && (
+          <div className="hidden items-center gap-1 rounded-2xl border border-slate-200/80 bg-white p-1 dark:border-slate-800 dark:bg-[#111a2d] lg:flex">
+            {(
+              [
+                { id: 'list' as const, icon: List, label: 'รายการ' },
+                { id: 'calendar' as const, icon: CalendarIcon, label: 'ปฏิทิน' },
+              ] as const
+            ).map((v) => {
+              const Icon = v.icon;
+              const active = desktopView === v.id;
+              return (
+                <button
+                  key={v.id}
+                  type="button"
+                  onClick={() => setDesktopView(v.id)}
+                  className={`relative flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                    active ? 'text-blue-700 dark:text-sky-300' : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="desktop-view-pill"
+                      className="absolute inset-0 -z-0 rounded-xl bg-blue-50 dark:bg-sky-500/20"
+                    />
+                  )}
+                  <Icon className="relative z-10 h-3.5 w-3.5" />
+                  <span className="relative z-10">{v.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  const renderDayList = () => {
+    if (groupedByDate.length === 0) {
+      return (
+        <motion.div
+          initial={{ opacity: 0, scale: 0.98 }}
+          animate={{ opacity: 1, scale: 1 }}
+          className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-slate-300 bg-white/70 px-6 py-14 text-center dark:border-slate-700 dark:bg-[#111a2d]/60"
+        >
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 dark:bg-sky-500/15 dark:text-sky-400">
+            <Clock3 className="h-7 w-7" />
+          </div>
+          <h3 className="mt-4 text-base font-bold text-slate-900 dark:text-white">
+            ยังไม่มีบันทึกโอทีในเดือนนี้
+          </h3>
+          <p className="mt-1 max-w-xs text-xs text-slate-500 dark:text-slate-400">
+            เลือกวันที่ กำหนดเวลาเริ่ม–สิ้นสุดแบบ 24 ชั่วโมง และเลือก OT Incentive 1, 1.5 หรือ 3 ได้ทันที
+          </p>
+          <button
+            type="button"
+            onClick={() => handleAddForDate(getTodayISO())}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white shadow-md shadow-blue-600/25 transition hover:bg-blue-700 active:scale-95"
+          >
+            <PlusCircle className="h-4 w-4" />
+            เริ่มบันทึกโอทีวันนี้
+          </button>
+        </motion.div>
+      );
+    }
+
+    return (
+      <div className="space-y-4">
+        <AnimatePresence mode="popLayout">
+          {groupedByDate.map(([date, dayItems]) => (
+            <DayGroupCard
+              key={date}
+              date={date}
+              entries={dayItems}
+              hourlyWage={settings.hourlyWage}
+              onAddForDate={handleAddForDate}
+              onUpdateEntry={handleUpdateEntry}
+              onDeleteEntry={handleDeleteEntry}
+            />
+          ))}
+        </AnimatePresence>
+      </div>
+    );
+  };
+
+  const renderCalendarWithDayDetail = () => {
+    const selectedDayItems = userEntries.filter((e) => e.date === selectedDate);
+    return (
+      <div className="space-y-4">
+        <MonthlyCalendar
+          monthISO={monthISO}
+          entries={monthEntries}
+          selectedDate={selectedDate}
+          onSelectDate={(d) => setSelectedDate(d)}
+        />
+        {selectedDayItems.length > 0 ? (
+          <DayGroupCard
+            date={selectedDate}
+            entries={selectedDayItems}
+            hourlyWage={settings.hourlyWage}
+            onAddForDate={handleAddForDate}
+            onUpdateEntry={handleUpdateEntry}
+            onDeleteEntry={handleDeleteEntry}
+          />
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-dashed border-slate-300 bg-white/80 px-4 py-3.5 dark:border-slate-700 dark:bg-[#111a2d]/60">
+            <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+              {formatDateThai(selectedDate, 'full')} — ยังไม่มีบันทึกโอที
+            </span>
+            <button
+              type="button"
+              onClick={() => handleAddForDate(selectedDate)}
+              className="inline-flex items-center gap-1 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-blue-700 active:scale-95"
+            >
+              <PlusCircle className="h-3.5 w-3.5" />
+              เพิ่มโอทีวันนี้
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  // Show loading shimmer while waiting for Firebase employee list on restored session
+  const waitingForSessionVerify = !employeesLoaded && Boolean(sessionPhone);
+
+  return (
+    <>
+      {waitingForSessionVerify ? (
+        <div className="hero-mesh flex min-h-dvh flex-col items-center justify-center gap-3 text-white">
+          <img
+            src="/icons/icon-192x192.png"
+            alt="WorkTime OT"
+            className="h-16 w-16 animate-pulse rounded-2xl shadow-xl"
+          />
+          <p className="text-sm font-semibold text-white/85">กำลังตรวจสอบข้อมูลผู้ใช้...</p>
+        </div>
+      ) : !currentEmployee ? (
+        <LoginScreen
+          employees={employees}
+          syncMode={syncMode}
+          samplePhone={syncMode === 'local' ? SAMPLE_EMPLOYEE_PHONE : undefined}
+          firebaseError={firebaseError}
+          onLogin={handleLogin}
+          onOpenAdminSettings={requestOpenAdminSettings}
+          onOpenInstall={handleTriggerInstall}
+          isInstalled={isInstalled}
+        />
+      ) : (
+        <div className="min-h-dvh pb-24 lg:pb-12">
+          {/* Top Navbar */}
+          <header className="pt-safe sticky top-0 z-40 border-b border-slate-200/70 bg-white/80 backdrop-blur-xl dark:border-slate-800/80 dark:bg-[#0b1120]/85">
+            <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-4 py-3 sm:px-6">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <motion.img
+                  whileHover={{ rotate: -6, scale: 1.05 }}
+                  transition={{ type: 'spring', stiffness: 400, damping: 20 }}
+                  src="/icons/icon-192x192.png"
+                  alt="WorkTime OT"
+                  className="h-9 w-9 shrink-0 rounded-xl shadow-md shadow-blue-600/20 sm:h-10 sm:w-10"
+                />
+                <div className="min-w-0">
+                  <h1 className="truncate text-base font-extrabold leading-tight tracking-tight text-slate-900 dark:text-white sm:text-lg">
+                    WorkTime OT
+                  </h1>
+                  <p className="truncate text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    {currentEmployee.name}{' '}
+                    <span className="font-num hidden sm:inline">
+                      · {formatPhoneDisplay(currentEmployee.phone)}
+                    </span>
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+                {/* Sync Status Button (requires admin password) */}
+                <button
+                  type="button"
+                  onClick={requestOpenAdminSettings}
+                  className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold transition hover:opacity-85 active:scale-95 ${syncBadge.cls}`}
+                  title="สถานะ Firebase (คลิกเพื่อเปิดตั้งค่าแอดมิน)"
+                >
+                  <span className={`h-2 w-2 rounded-full ${syncBadge.dot}`} />
+                  <span className="hidden md:inline">{syncBadge.text}</span>
+                  {syncMode === 'firebase' ? (
+                    <Cloud className="h-3.5 w-3.5 md:hidden" />
+                  ) : (
+                    <CloudOff className="h-3.5 w-3.5 md:hidden" />
+                  )}
+                </button>
+
+                {/* Install PWA button */}
+                {!isInstalled && (
+                  <button
+                    type="button"
+                    onClick={handleTriggerInstall}
+                    className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-2.5 py-1.5 text-xs font-bold text-white shadow-sm shadow-blue-600/25 transition hover:bg-blue-700 active:scale-95 sm:px-3"
+                    title="ติดตั้งแอปลงอุปกรณ์"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span className="hidden md:inline">ติดตั้งแอป</span>
+                  </button>
+                )}
+
+                {/* Theme toggle */}
+                <button
+                  type="button"
+                  onClick={handleToggleTheme}
+                  aria-label="สลับโหมดสว่างหรือมืด"
+                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200/80 bg-white text-slate-600 transition hover:bg-slate-50 active:scale-90 dark:border-slate-700/80 dark:bg-slate-900 dark:text-amber-300 dark:hover:bg-slate-800"
+                >
+                  <motion.span
+                    key={settings.theme}
+                    initial={{ rotate: -45, opacity: 0 }}
+                    animate={{ rotate: 0, opacity: 1 }}
+                    transition={{ duration: 0.2 }}
+                  >
+                    {settings.theme === 'dark' ? (
+                      <Sun className="h-4.5 w-4.5" />
+                    ) : (
+                      <Moon className="h-4.5 w-4.5" />
+                    )}
+                  </motion.span>
+                </button>
+
+                {/* Admin Settings button (password protected) */}
+                <button
+                  type="button"
+                  onClick={requestOpenAdminSettings}
+                  aria-label="ตั้งค่าแอดมิน"
+                  title="ตั้งค่า (เฉพาะแอดมิน)"
+                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200/80 bg-white text-slate-600 transition hover:bg-slate-50 active:scale-90 dark:border-slate-700/80 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  <Settings className="h-4.5 w-4.5" />
+                </button>
+
+                {/* Logout button */}
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  aria-label="ออกจากระบบ"
+                  title="ออกจากระบบ / เปลี่ยนผู้ใช้"
+                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200/80 bg-white text-rose-500 transition hover:bg-rose-50 active:scale-90 dark:border-slate-700/80 dark:bg-slate-900 dark:text-rose-400 dark:hover:bg-rose-950/30"
+                >
+                  <LogOut className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          </header>
+
+          {/* Main Content */}
+          <main className="mx-auto max-w-7xl space-y-5 px-4 pt-5 sm:px-6 sm:pt-6">
+            {/* Firebase warning banner if error */}
+            <AnimatePresence>
+              {firebaseError && (
+                <motion.div
+                  initial={{ opacity: 0, y: -8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-200"
+                >
+                  <span>{firebaseError}</span>
+                  <button
+                    type="button"
+                    onClick={requestOpenAdminSettings}
+                    className="rounded-lg bg-rose-600 px-3 py-1 font-bold text-white hover:bg-rose-700"
+                  >
+                    ตรวจสอบการตั้งค่า
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {/* Local mode gentle hint */}
+            {syncMode === 'local' && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200/80 bg-amber-50/90 px-4 py-2.5 text-xs text-amber-900 dark:border-amber-500/25 dark:bg-amber-950/30 dark:text-amber-200">
+                <div className="flex items-start gap-2 leading-relaxed">
+                  <CloudOff className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <span>
+                    กำลังใช้งานใน <strong>โหมดทดลอง (Local Storage)</strong> — แก้ไข/ลบข้อมูลตัวอย่างได้ทันที หรือเชื่อมต่อ Firebase เพื่อซิงก์ทุกอุปกรณ์
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={requestOpenAdminSettings}
+                  className="rounded-xl bg-amber-600 px-3 py-1 text-[11px] font-bold text-white transition hover:bg-amber-700 active:scale-95"
+                >
+                  ตั้งค่า Firebase
+                </button>
+              </div>
+            )}
+
+            {/* Hero Monthly Summary */}
+            <SummaryHero
+              monthISO={monthISO}
+              entries={monthEntries}
+              hourlyWage={settings.hourlyWage}
+              onPrevMonth={() => setMonthISO((m) => shiftMonthISO(m, -1))}
+              onNextMonth={() => setMonthISO((m) => shiftMonthISO(m, 1))}
+              onResetCurrentMonth={() => {
+                setMonthISO(getCurrentMonthISO());
+                setSelectedDate(getTodayISO());
+              }}
+            />
+
+            {/* Desktop 2-Column Workspace */}
+            <div className="hidden gap-6 lg:grid lg:grid-cols-12 lg:items-start">
+              <div className="sticky top-24 lg:col-span-5 xl:col-span-4">
+                <OTEntryForm
+                  selectedDate={selectedDate}
+                  onDateChange={handleSelectDate}
+                  existingEntriesForDate={existingEntriesForSelectedDate}
+                  defaultRate={settings.defaultRate}
+                  defaultStartTime={settings.defaultStartTime}
+                  defaultEndTime={settings.defaultEndTime}
+                  onSaveSlots={handleSaveSlots}
+                  hourlyWage={settings.hourlyWage}
+                  highlightKey={highlightKey}
+                />
+              </div>
+
+              <div className="lg:col-span-7 xl:col-span-8">
+                {renderFilterToolbar(true)}
+                <AnimatePresence mode="wait">
+                  {desktopView === 'list' ? (
+                    <motion.div
+                      key="desk-list"
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -8 }}
+                      transition={{ duration: 0.2 }}
+                    >
+                      {renderDayList()}
+                    </motion.div>
+                  ) : (
+                    <motion.div
+                      key="desk-cal"
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -8 }}
+                      transition={{ duration: 0.2 }}
+                    >
+                      {renderCalendarWithDayDetail()}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            </div>
+
+            {/* Mobile Tab Content */}
+            <div className="lg:hidden">
+              <AnimatePresence mode="wait">
+                {mobileTab === 'record' && (
+                  <motion.div
+                    key="mob-record"
+                    initial={{ opacity: 0, x: -12 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: 12 }}
+                    transition={{ duration: 0.2 }}
+                    className="space-y-4"
+                  >
+                    <OTEntryForm
+                      selectedDate={selectedDate}
+                      onDateChange={handleSelectDate}
+                      existingEntriesForDate={existingEntriesForSelectedDate}
+                      defaultRate={settings.defaultRate}
+                      defaultStartTime={settings.defaultStartTime}
+                      defaultEndTime={settings.defaultEndTime}
+                      onSaveSlots={handleSaveSlots}
+                      hourlyWage={settings.hourlyWage}
+                      highlightKey={highlightKey}
+                    />
+                    {existingEntriesForSelectedDate.length > 0 && (
+                      <div className="space-y-2">
+                        <div className="px-1 text-xs font-bold text-slate-500 dark:text-slate-400">
+                          บันทึกแล้วในวันนี้ ({existingEntriesForSelectedDate.length} ช่วง)
+                        </div>
+                        <DayGroupCard
+                          date={selectedDate}
+                          entries={existingEntriesForSelectedDate}
+                          hourlyWage={settings.hourlyWage}
+                          onAddForDate={handleAddForDate}
+                          onUpdateEntry={handleUpdateEntry}
+                          onDeleteEntry={handleDeleteEntry}
+                        />
+                      </div>
+                    )}
+                  </motion.div>
+                )}
+
+                {mobileTab === 'list' && (
+                  <motion.div
+                    key="mob-list"
+                    initial={{ opacity: 0, x: -12 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: 12 }}
+                    transition={{ duration: 0.2 }}
+                  >
+                    {renderFilterToolbar(false)}
+                    {renderDayList()}
+                  </motion.div>
+                )}
+
+                {mobileTab === 'calendar' && (
+                  <motion.div
+                    key="mob-cal"
+                    initial={{ opacity: 0, x: -12 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: 12 }}
+                    transition={{ duration: 0.2 }}
+                  >
+                    {renderCalendarWithDayDetail()}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          </main>
+
+          {/* Mobile Bottom Navigation */}
+          <nav
+            aria-label="เมนูหลักมือถือ"
+            className="pb-safe fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200/80 bg-white/90 px-3 pt-1.5 backdrop-blur-xl dark:border-slate-800 dark:bg-[#0b1120]/90 lg:hidden"
+          >
+            <div className="mx-auto grid max-w-md grid-cols-4 gap-1">
+              {[
+                { id: 'record', label: 'บันทึก', icon: PlusCircle },
+                { id: 'list', label: 'รายการ', icon: List },
+                { id: 'calendar', label: 'ปฏิทิน', icon: CalendarIcon },
+                { id: 'settings', label: 'ตั้งค่า', icon: Settings },
+              ].map((item) => {
+                const Icon = item.icon;
+                const active = mobileTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      if (item.id === 'settings') {
+                        requestOpenAdminSettings();
+                      } else {
+                        setMobileTab(item.id as MobileTab);
+                      }
+                    }}
+                    className={`relative flex flex-col items-center justify-center rounded-2xl py-2 text-[11px] font-bold transition ${
+                      active
+                        ? 'text-blue-600 dark:text-sky-400'
+                        : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="mobile-nav-pill"
+                        transition={{ type: 'spring', stiffness: 450, damping: 32 }}
+                        className="absolute inset-x-2 top-0.5 h-0.5 rounded-full bg-blue-600 dark:bg-sky-400"
+                      />
+                    )}
+                    <Icon className="h-5 w-5" />
+                    <span className="mt-0.5">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
+        </div>
+      )}
+
+      {/* Toast Notification with Undo (always mounted) */}
+      <AnimatePresence>
+        {toast && (
+          <motion.div
+            key={toast.id}
+            initial={{ opacity: 0, y: 24, scale: 0.94 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 16, scale: 0.95 }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+            className="fixed bottom-24 left-1/2 z-[60] flex w-[calc(100%-2rem)] max-w-md -translate-x-1/2 items-center justify-between gap-3 rounded-2xl bg-slate-900 px-4 py-3 text-xs font-semibold text-white shadow-2xl dark:bg-slate-800 lg:bottom-6"
+          >
+            <div className="flex items-center gap-2">
+              <CheckCircle2
+                className={`h-4 w-4 shrink-0 ${
+                  toast.tone === 'ok'
+                    ? 'text-emerald-400'
+                    : toast.tone === 'err'
+                    ? 'text-rose-400'
+                    : 'text-sky-400'
+                }`}
+              />
+              <span>{toast.message}</span>
+            </div>
+            {toast.undoEntry && (
+              <button
+                type="button"
+                onClick={() => {
+                  const target = toast.undoEntry!;
+                  setToast(null);
+                  handleUndoDelete(target);
+                }}
+                className="flex shrink-0 items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1 text-[11px] font-bold text-amber-300 transition hover:bg-white/25"
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+                ย้อนกลับ
+              </button>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Admin Password Gate Modal */}
+      <AdminPinModal
+        open={adminPinOpen}
+        storedHash={settings.adminPasswordHash}
+        onClose={() => setAdminPinOpen(false)}
+        onUnlocked={() => {
+          setAdminPinOpen(false);
+          setSettingsOpen(true);
+        }}
+      />
+
+      {/* Admin Settings & Employee Management Modal */}
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        settings={settings}
+        onSaveSettings={handleSaveSettings}
+        employees={employees}
+        allEntries={entries}
+        onAddEmployee={handleAddEmployee}
+        onUpdateEmployee={handleUpdateEmployee}
+        onDeleteEmployee={handleDeleteEmployee}
+        syncMode={syncMode}
+        syncStatus={syncStatus}
+        activeProjectId={activeProjectId}
+        configSource={configSource}
+        onConnectFirebase={handleConnectFirebase}
+        onDisconnectFirebase={handleDisconnectFirebase}
+        onExportCSV={handleExportCSV}
+        onExportJSON={handleExportJSON}
+        onImportEntries={handleImportEntries}
+        onClearLocalData={handleClearLocalData}
+      />
+
+      {/* PWA Install Guide Modal */}
+      <InstallGuideModal
+        open={installOpen}
+        onClose={() => setInstallOpen(false)}
+        canPromptInstall={Boolean(deferredPrompt)}
+        onTriggerInstall={handleTriggerInstall}
+      />
+    </>
+  );
+}

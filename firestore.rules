@@ -6,29 +6,42 @@ rules_version = '2';
 //
 // IMPORTANT SECURITY WARNING:
 // This app does NOT currently use Firebase Authentication yet.
-// It connects directly to Firestore as a personal OT tracker, so
-// read/write rules below intentionally allow unauthenticated access
-// ONLY to `/otEntries/{entryId}` and `/appSettings/default`, gated
-// by strict schema, type, format, range, and size validation.
+// Employee phone login and admin password checks are currently
+// performed client-side, so read/write rules below intentionally
+// allow unauthenticated access ONLY to `/employees/{phone}`,
+// `/otEntries/{entryId}`, and `/appSettings/default`, gated by
+// strict schema, type, format, range, and size validation.
 //
-// Because there is no auth check yet, anyone who discovers your
-// Firebase projectId/config can read, modify, or delete records in
-// those two paths (within schema bounds).
+// Because there is no Firebase Auth check yet, anyone who discovers
+// your Firebase projectId/config can read, modify, or delete records
+// in those three paths (within schema bounds), including employee
+// phone numbers and the salted SHA-256 `adminPasswordHash`.
 //
 // Before sharing this app broadly or using it for multiple users:
-//   1. Enable Firebase Authentication (e.g. Google / Email / Anonymous).
+//   1. Enable Firebase Authentication (e.g. Phone / Google / Email).
 //   2. Uncomment the `isAuthenticated()` checks below (i.e. require
 //      `request.auth != null`).
 //   3. For multi-user isolation, scope documents per user under
 //      `/users/{userId}/otEntries/{entryId}` and
 //      `/users/{userId}/appSettings/default` (or store an immutable
 //      `ownerUid == request.auth.uid` field and enforce ownership).
-//   4. Prefer Firestore `timestamp` fields set via `serverTimestamp()`
+//   4. Move admin password/authorization checks to Firebase Auth
+//      custom claims or a trusted backend (Cloud Functions) instead
+//      of storing a password hash in a client-readable document.
+//   5. Prefer Firestore `timestamp` fields set via `serverTimestamp()`
 //      instead of client-supplied epoch ms for tamper-proof auditing.
 //
 // ===============================================================
 // Assumed Data Model
 // ===============================================================
+//
+// Collection: employees
+// Document ID: phone (digits only, 9..12 digits, matches ^[0-9]{9,12}$)
+// Fields:
+//   - name: string (required, 1..80 chars)
+//   - phone: string (required, matches ^[0-9]{9,12}$ and equals document ID, immutable on update)
+//   - createdAt: number (required, epoch ms in [0, 4102444800000], immutable on update)
+//   - updatedAt: number (required, epoch ms in [0, 4102444800000], >= createdAt)
 //
 // Collection: otEntries
 // Document ID: entryId (string, 1..128 chars; auto-ID or restored ID)
@@ -42,6 +55,8 @@ rules_version = '2';
 //   - manualHours: bool (optional)
 //   - incentiveHours: number (required, >= 0 and <= 72, matches hours * otRate ± 0.01)
 //   - note: string (optional, 0..120 chars)
+//   - employeePhone: string (optional, digits only, matches ^[0-9]{9,12}$)
+//   - employeeName: string (optional, 0..80 chars)
 //   - createdAt: number (required, epoch ms in [0, 4102444800000], immutable on update)
 //   - updatedAt: number (required, epoch ms in [0, 4102444800000], >= createdAt)
 //
@@ -54,6 +69,7 @@ rules_version = '2';
 //   - defaultRate: number (required, strictly one of 1, 1.5, 3)
 //   - defaultStartTime: string (required, 24-hour HH:mm, 00:00-23:59)
 //   - defaultEndTime: string (required, 24-hour HH:mm, 00:00-23:59)
+//   - adminPasswordHash: string (optional, 64-char hex SHA-256 ^[a-fA-F0-9]{64}$)
 //
 // All other paths: explicitly denied.
 // ===============================================================
@@ -117,9 +133,44 @@ service cloud.firestore {
       return value is number && value >= 0 && value <= 4102444800000;
     }
 
+    // Validate normalized phone number (9 to 12 digits only)
+    function isValidPhone(value) {
+      return value is string &&
+        value.size() >= 9 &&
+        value.size() <= 12 &&
+        value.matches("^[0-9]{9,12}$");
+    }
+
+    // Validate 64-char hex SHA-256 hash digest
+    function isValidSha256Hex(value) {
+      return value is string &&
+        value.size() == 64 &&
+        value.matches("^[a-fA-F0-9]{64}$");
+    }
+
     // ===============================================================
     // Domain Validators (used in BOTH create and update)
     // ===============================================================
+
+    function isValidEmployee(data, docPhone) {
+      let requiredFields = [
+        'name',
+        'phone',
+        'createdAt',
+        'updatedAt'
+      ];
+
+      return hasRequiredFields(data, requiredFields) &&
+        hasOnlyAllowedFields(data, requiredFields) &&
+        data.name is string &&
+        data.name.size() >= 1 &&
+        data.name.size() <= 80 &&
+        isValidPhone(data.phone) &&
+        data.phone == docPhone &&
+        isValidEpochMs(data.createdAt) &&
+        isValidEpochMs(data.updatedAt) &&
+        data.updatedAt >= data.createdAt;
+    }
 
     function isValidOTEntry(data) {
       let requiredFields = [
@@ -143,6 +194,8 @@ service cloud.firestore {
         'manualHours',
         'incentiveHours',
         'note',
+        'employeePhone',
+        'employeeName',
         'createdAt',
         'updatedAt'
       ];
@@ -165,13 +218,15 @@ service cloud.firestore {
         // (e.g. 0.33 * 1.5 = 0.495 -> 0.50, diff = 0.005).
         math.abs(data.incentiveHours - (data.hours * data.otRate)) <= 0.01 &&
         (!('note' in data) || (data.note is string && data.note.size() <= 120)) &&
+        (!('employeePhone' in data) || isValidPhone(data.employeePhone)) &&
+        (!('employeeName' in data) || (data.employeeName is string && data.employeeName.size() <= 80)) &&
         isValidEpochMs(data.createdAt) &&
         isValidEpochMs(data.updatedAt) &&
         data.updatedAt >= data.createdAt;
     }
 
     function isValidAppSettings(data) {
-      let fields = [
+      let requiredFields = [
         'displayName',
         'hourlyWage',
         'theme',
@@ -179,9 +234,18 @@ service cloud.firestore {
         'defaultStartTime',
         'defaultEndTime'
       ];
+      let allowedFields = [
+        'displayName',
+        'hourlyWage',
+        'theme',
+        'defaultRate',
+        'defaultStartTime',
+        'defaultEndTime',
+        'adminPasswordHash'
+      ];
 
-      return hasRequiredFields(data, fields) &&
-        hasOnlyAllowedFields(data, fields) &&
+      return hasRequiredFields(data, requiredFields) &&
+        hasOnlyAllowedFields(data, allowedFields) &&
         data.displayName is string &&
         data.displayName.size() <= 60 &&
         data.hourlyWage is number &&
@@ -191,12 +255,34 @@ service cloud.firestore {
         data.theme in ['light', 'dark', 'system'] &&
         isValidOTRate(data.defaultRate) &&
         isValidTime24(data.defaultStartTime) &&
-        isValidTime24(data.defaultEndTime);
+        isValidTime24(data.defaultEndTime) &&
+        (!('adminPasswordHash' in data) || isValidSha256Hex(data.adminPasswordHash));
     }
 
     // ===============================================================
     // Collection Rules
     // ===============================================================
+
+    match /employees/{phone} {
+      // TODO (Auth): Phone login is currently unauthenticated client-side.
+      // Enable Firebase Auth (e.g. Phone Auth) and restrict reads/writes
+      // to `request.auth != null` (and owner/admin roles) before production.
+      allow read: if true;
+
+      // Document ID must be a normalized 9..12 digit phone matching data.phone.
+      // TODO (Auth): Prefix with `request.auth != null &&` once Firebase Auth is enabled.
+      allow create: if isValidPhone(phone) &&
+        isValidEmployee(request.resource.data, phone);
+
+      // Preserves `createdAt` and `phone` as immutable on update.
+      // TODO (Auth): Prefix with `request.auth != null &&` once Firebase Auth is enabled.
+      allow update: if isValidPhone(phone) &&
+        isValidEmployee(request.resource.data, phone) &&
+        areImmutableFieldsUnchanged(['createdAt', 'phone']);
+
+      // TODO (Auth): Prefix with `request.auth != null &&` once Firebase Auth is enabled.
+      allow delete: if isValidPhone(phone);
+    }
 
     match /otEntries/{entryId} {
       // TODO (Auth): Change to `if request.auth != null;` once Firebase Auth is enabled.

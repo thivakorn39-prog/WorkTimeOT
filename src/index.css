@@ -1,0 +1,101 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-thai: 'IBM Plex Sans Thai', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-num: 'Plus Jakarta Sans', 'IBM Plex Sans Thai', system-ui, sans-serif;
+    --surface-bg: #f3f6fb;
+    --surface-card: #ffffff;
+    --surface-muted: #f8fafc;
+    --border-subtle: #e4eaf3;
+    --text-primary: #0f172a;
+    --text-secondary: #475569;
+  }
+
+  .dark {
+    --surface-bg: #080e1a;
+    --surface-card: #111a2d;
+    --surface-muted: #17223a;
+    --border-subtle: #1f2e4d;
+    --text-primary: #f1f5f9;
+    --text-secondary: #94a3b8;
+  }
+
+  html {
+    font-family: var(--font-thai);
+    background-color: var(--surface-bg);
+    color: var(--text-primary);
+    -webkit-tap-highlight-color: transparent;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    min-height: 100dvh;
+    background-color: var(--surface-bg);
+    color: var(--text-primary);
+    overflow-x: clip;
+  }
+}
+
+.font-num {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Soft ambient hero background */
+.hero-mesh {
+  background:
+    radial-gradient(ellipse 80% 70% at 10% -10%, rgba(56, 189, 248, 0.34), transparent 60%),
+    radial-gradient(ellipse 70% 60% at 95% 0%, rgba(245, 158, 11, 0.24), transparent 55%),
+    linear-gradient(135deg, #0f2557 0%, #1d4ed8 55%, #0284c7 100%);
+}
+
+.dark .hero-mesh {
+  background:
+    radial-gradient(ellipse 80% 70% at 10% -10%, rgba(56, 189, 248, 0.22), transparent 60%),
+    radial-gradient(ellipse 70% 60% at 95% 0%, rgba(244, 63, 94, 0.16), transparent 55%),
+    linear-gradient(135deg, #0f172a 0%, #1e3a8a 58%, #0369a1 100%);
+}
+
+/* Safe area support for notched phones & PWAs */
+.pb-safe {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+
+.pt-safe {
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+}
+
+/* Subtle custom scrollbars for 24h picker columns */
+.slim-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(100, 116, 139, 0.35) transparent;
+}
+
+.slim-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.slim-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.slim-scroll::-webkit-scrollbar-thumb {
+  background-color: rgba(100, 116, 139, 0.35);
+  border-radius: 9999px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
