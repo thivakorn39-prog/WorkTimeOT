@@ -20,6 +20,8 @@ import {
   Sun,
   Undo2,
   Users,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import type { Firestore } from 'firebase/firestore';
@@ -94,6 +96,13 @@ import { QuickLockModal } from './components/QuickLockModal';
 import { SplashScreen } from './components/SplashScreen';
 import { PinSetupScreen } from './components/PinSetupScreen';
 import { AdminDashboard } from './components/AdminDashboard';
+import { VoiceSettingsModal } from './components/VoiceSettingsModal';
+import {
+  buildOtSavedSpeech,
+  loadVoicePrefs,
+  speakThai,
+  type VoicePrefs,
+} from './utils/voice';
 import {
   AUTO_LOCK_IDLE_MS,
   clearAllQuickLocks,
@@ -149,6 +158,8 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
   const [quickLockOpen, setQuickLockOpen] = useState(false);
+  const [voiceModalOpen, setVoiceModalOpen] = useState(false);
+  const [voicePrefs, setVoicePrefs] = useState<VoicePrefs>(() => loadVoicePrefs());
   const [showSplash, setShowSplash] = useState(true);
   const [showPinSetup, setShowPinSetup] = useState(false);
   const [deviceRegisteredPhone, setDeviceRegisteredPhone] = useState<string | null>(() =>
@@ -628,6 +639,45 @@ export default function App() {
       });
     }
     setMonthISO(slots[0].date.slice(0, 7));
+
+    // Speak Thai thank-you summary with total OT hours and pay for the saved date
+    if (voicePrefs.enabled) {
+      const targetDate = slots[0].date;
+      const ownerPhone = owner?.phone ? normalizePhone(owner.phone) : null;
+      const existingSameDay = entries.filter(
+        (e) =>
+          e.date === targetDate &&
+          (!ownerPhone || (e.employeePhone && normalizePhone(e.employeePhone) === ownerPhone))
+      );
+      const prevHours = existingSameDay.reduce((s, e) => s + e.hours, 0);
+      const prevIncentive = existingSameDay.reduce((s, e) => s + e.incentiveHours, 0);
+      const addedHours = slots.reduce((s, sl) => s + (Number(sl.hours) || 0), 0);
+      const addedIncentive = slots.reduce(
+        (s, sl) => s + (Number(sl.hours) || 0) * sl.otRate,
+        0
+      );
+      const totalDayHours = Math.round((prevHours + addedHours) * 100) / 100;
+      const totalDayIncentive = Math.round((prevIncentive + addedIncentive) * 100) / 100;
+
+      // Use admin hourlyWage or employee's report calculator wage fallback
+      let effectiveWage = settings.hourlyWage > 0 ? settings.hourlyWage : 0;
+      if (effectiveWage <= 0) {
+        try {
+          const rawWage = Number(localStorage.getItem('worktime_ot_report_wage_v1'));
+          if (Number.isFinite(rawWage) && rawWage > 0) effectiveWage = rawWage;
+        } catch {
+          // ignore
+        }
+      }
+      const totalDayMoney = totalDayIncentive * effectiveWage;
+      const speech = buildOtSavedSpeech({
+        name: owner?.name ?? 'คุณ',
+        totalHours: totalDayHours,
+        totalMoney: totalDayMoney,
+      });
+      speakThai(speech, voicePrefs);
+    }
+
     showToast(
       slots.length > 1
         ? `บันทึกโอที ${slots.length} ช่วงเวลาเรียบร้อย`
@@ -1302,6 +1352,29 @@ export default function App() {
                   </button>
                 )}
 
+                {/* Voice Feedback Settings Button */}
+                <button
+                  type="button"
+                  onClick={() => setVoiceModalOpen(true)}
+                  aria-label="ตั้งค่าเสียงพูดเมื่อบันทึก OT"
+                  title={
+                    voicePrefs.enabled
+                      ? 'เสียงพูดเมื่อบันทึก OT: เปิดอยู่ (คลิกเพื่อตั้งค่า)'
+                      : 'เสียงพูดเมื่อบันทึก OT: ปิดอยู่ (คลิกเพื่อเปิด)'
+                  }
+                  className={`flex h-9 w-9 items-center justify-center rounded-xl border transition active:scale-90 ${
+                    voicePrefs.enabled
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-600 hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300'
+                      : 'border-slate-200/80 bg-white text-slate-400 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-900 dark:text-slate-500 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {voicePrefs.enabled ? (
+                    <Volume2 className="h-4.5 w-4.5" />
+                  ) : (
+                    <VolumeX className="h-4.5 w-4.5" />
+                  )}
+                </button>
+
                 {/* Theme toggle */}
                 <button
                   type="button"
@@ -1854,6 +1927,16 @@ export default function App() {
         onExportJSON={handleExportJSON}
         onImportEntries={handleImportEntries}
         onClearLocalData={handleClearLocalData}
+      />
+
+      {/* Voice Settings Modal */}
+      <VoiceSettingsModal
+        open={voiceModalOpen}
+        onClose={() => setVoiceModalOpen(false)}
+        prefs={voicePrefs}
+        onChange={setVoicePrefs}
+        sampleName={inspectedEmployee?.name ?? currentEmployee?.name ?? 'สมชาย'}
+        sampleWage={settings.hourlyWage}
       />
 
       {/* PWA Install Guide Modal */}
