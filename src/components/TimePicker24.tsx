@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Clock, Check, Minus, Plus } from 'lucide-react';
-import { isValidTime24, pad2, timeToMinutes, minutesToTime } from '../utils/time';
+import { Check, Clock, X } from 'lucide-react';
+import { isValidTime24, minutesToTime, pad2, timeToMinutes } from '../utils/time';
 
 interface TimePicker24Props {
   label?: string;
@@ -13,7 +14,116 @@ interface TimePicker24Props {
 }
 
 const HOURS = Array.from({ length: 24 }, (_, i) => pad2(i));
-const MINUTES_STEP5 = Array.from({ length: 12 }, (_, i) => pad2(i * 5));
+const MINUTES = Array.from({ length: 60 }, (_, i) => pad2(i));
+const ITEM_HEIGHT = 44; // px per wheel row
+const VISIBLE_ROWS = 5;
+const WHEEL_HEIGHT = ITEM_HEIGHT * VISIBLE_ROWS; // 220px
+const PAD_Y = ITEM_HEIGHT * 2; // 88px top & bottom so 00 and max align to center
+
+interface WheelColumnProps {
+  items: string[];
+  selectedValue: string;
+  onSelect: (val: string) => void;
+  open: boolean;
+}
+
+function WheelColumn({ items, selectedValue, onSelect, open }: WheelColumnProps) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const settleTimerRef = useRef<number | null>(null);
+  const isUserScrollingRef = useRef(false);
+  const lastCommittedRef = useRef(selectedValue);
+
+  // Align wheel to current value whenever modal opens or value changes externally
+  useEffect(() => {
+    if (!open || !scrollRef.current) return;
+    const idx = Math.max(0, items.indexOf(selectedValue));
+    const targetTop = idx * ITEM_HEIGHT;
+    if (selectedValue !== lastCommittedRef.current || scrollRef.current.scrollTop === 0) {
+      scrollRef.current.scrollTo({
+        top: targetTop,
+        behavior: isUserScrollingRef.current ? 'smooth' : ('instant' as ScrollBehavior),
+      });
+      lastCommittedRef.current = selectedValue;
+    }
+  }, [open, selectedValue, items]);
+
+  useEffect(() => {
+    return () => {
+      if (settleTimerRef.current) window.clearTimeout(settleTimerRef.current);
+    };
+  }, []);
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    isUserScrollingRef.current = true;
+
+    const rawIdx = Math.round(el.scrollTop / ITEM_HEIGHT);
+    const clampedIdx = Math.min(items.length - 1, Math.max(0, rawIdx));
+    const nextVal = items[clampedIdx];
+
+    if (nextVal !== lastCommittedRef.current) {
+      lastCommittedRef.current = nextVal;
+      onSelect(nextVal);
+    }
+
+    if (settleTimerRef.current) window.clearTimeout(settleTimerRef.current);
+    settleTimerRef.current = window.setTimeout(() => {
+      isUserScrollingRef.current = false;
+    }, 120);
+  };
+
+  const handleItemClick = (idx: number, item: string) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    lastCommittedRef.current = item;
+    onSelect(item);
+    el.scrollTo({ top: idx * ITEM_HEIGHT, behavior: 'smooth' });
+  };
+
+  return (
+    <div
+      className="relative w-full select-none overflow-hidden"
+      style={{ height: `${WHEEL_HEIGHT}px` }}
+    >
+      {/* Scrollable snap drum */}
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        style={{
+          height: `${WHEEL_HEIGHT}px`,
+          paddingTop: `${PAD_Y}px`,
+          paddingBottom: `${PAD_Y}px`,
+          scrollSnapType: 'y mandatory',
+          WebkitOverflowScrolling: 'touch',
+        }}
+        className="wheel-mask no-scrollbar h-full w-full overflow-y-auto overscroll-contain"
+      >
+        {items.map((item, idx) => {
+          const active = item === selectedValue;
+          return (
+            <button
+              key={item}
+              type="button"
+              onClick={() => handleItemClick(idx, item)}
+              style={{
+                height: `${ITEM_HEIGHT}px`,
+                scrollSnapAlign: 'center',
+              }}
+              className={`font-num flex w-full items-center justify-center transition-all duration-100 ${
+                active
+                  ? 'scale-110 text-2xl font-extrabold text-blue-600 dark:text-sky-400'
+                  : 'text-lg font-semibold text-slate-400 hover:text-slate-700 dark:text-slate-500 dark:hover:text-slate-200'
+              }`}
+            >
+              {item}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 export function TimePicker24({
   label,
@@ -24,43 +134,51 @@ export function TimePicker24({
 }: TimePicker24Props) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState(value);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const hourListRef = useRef<HTMLDivElement>(null);
+  const [pickerHour, setPickerHour] = useState('00');
+  const [pickerMin, setPickerMin] = useState('00');
 
-  const [curHour, curMin] = (isValidTime24(value) ? value : '00:00').split(':');
+  const safeValue = isValidTime24(value) ? value : '00:00';
+  const [curHour, curMin] = safeValue.split(':');
 
   useEffect(() => {
     setDraft(value);
   }, [value]);
 
+  // Sync values on open
   useEffect(() => {
     if (!open) return;
-    const onOutside = (e: MouseEvent | TouchEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+    setPickerHour(curHour);
+    setPickerMin(curMin);
+  }, [open, curHour, curMin]);
+
+  // Keyboard shortcuts while picker is open
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Enter') {
+        const next = `${pickerHour}:${pickerMin}`;
+        setDraft(next);
+        onChange(next);
         setOpen(false);
       }
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', onOutside);
-    document.addEventListener('touchstart', onOutside);
     document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onOutside);
-      document.removeEventListener('touchstart', onOutside);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open, pickerHour, pickerMin, onChange]);
 
-  // Scroll current hour into view when popover opens
-  useEffect(() => {
-    if (!open || !hourListRef.current) return;
-    const activeBtn = hourListRef.current.querySelector('[data-active="true"]') as HTMLElement | null;
-    if (activeBtn) {
-      activeBtn.scrollIntoView({ block: 'center', behavior: 'instant' });
-    }
-  }, [open]);
+  const openPicker = () => {
+    setPickerHour(curHour);
+    setPickerMin(curMin);
+    setOpen(true);
+  };
+
+  const confirmPicker = () => {
+    const next = `${pickerHour}:${pickerMin}`;
+    setDraft(next);
+    onChange(next);
+    setOpen(false);
+  };
 
   const handleTextChange = (raw: string) => {
     const cleaned = raw.replace(/[^\d:]/g, '').slice(0, 5);
@@ -114,30 +232,156 @@ export function TimePicker24({
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowUp') {
       e.preventDefault();
-      const next = minutesToTime(timeToMinutes(value) + (e.shiftKey ? 60 : 15));
-      onChange(next);
+      onChange(minutesToTime(timeToMinutes(value) + (e.shiftKey ? 60 : 15)));
     } else if (e.key === 'ArrowDown') {
       e.preventDefault();
-      const next = minutesToTime(timeToMinutes(value) - (e.shiftKey ? 60 : 15));
-      onChange(next);
+      onChange(minutesToTime(timeToMinutes(value) - (e.shiftKey ? 60 : 15)));
     }
   };
 
-  const selectHour = (h: string) => {
-    onChange(`${h}:${curMin}`);
-  };
+  const modalContent = (
+    <AnimatePresence>
+      {open && (
+        <div
+          className="fixed inset-0 z-[80] flex items-end justify-center sm:items-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={label ? `เลือก${label} (24 ชั่วโมง)` : 'เลือกเวลา (24 ชั่วโมง)'}
+        >
+          {/* Backdrop */}
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            onClick={() => setOpen(false)}
+            className="absolute inset-0 bg-slate-950/55 backdrop-blur-sm"
+          />
 
-  const selectMinute = (m: string) => {
-    onChange(`${curHour}:${m}`);
-  };
+          {/* Bottom sheet on mobile / compact modal on desktop */}
+          <motion.div
+            initial={{ opacity: 0, y: 48, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 36, scale: 0.96 }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+            className="pb-safe relative z-10 w-full max-w-sm overflow-hidden rounded-t-[28px] border border-slate-200 bg-white shadow-2xl dark:border-slate-700/90 dark:bg-[#111a2d] sm:rounded-[28px]"
+          >
+            {/* Mobile drag handle */}
+            <div className="flex justify-center pt-2.5 sm:hidden">
+              <span className="h-1 w-10 rounded-full bg-slate-300 dark:bg-slate-600" />
+            </div>
 
-  const stepMinute = (delta: number) => {
-    const nextMin = (parseInt(curMin, 10) + delta + 60) % 60;
-    onChange(`${curHour}:${pad2(nextMin)}`);
-  };
+            {/* Header */}
+            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5 dark:border-slate-800">
+              <div>
+                <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  {label ? `เลือก${label}` : 'เลือกเวลา'} (ระบบ 24 ชม.)
+                </div>
+                <div className="font-num mt-0.5 text-3xl font-extrabold tracking-wider text-blue-600 dark:text-sky-400">
+                  {pickerHour}:{pickerMin}
+                  <span className="ml-1.5 text-sm font-semibold text-slate-400">น.</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                aria-label="ปิดตัวเลือกเวลา"
+                className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-100 text-slate-500 transition hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300"
+              >
+                <X className="h-4.5 w-4.5" />
+              </button>
+            </div>
+
+            {/* Scroll Wheel Area */}
+            <div className="px-6 py-4">
+              {/* Column labels */}
+              <div className="mb-1.5 grid grid-cols-2 gap-6 text-center text-[11px] font-bold tracking-wide text-slate-500 dark:text-slate-400">
+                <span>ชั่วโมง (00–23)</span>
+                <span>นาที (00–59)</span>
+              </div>
+
+              {/* Exact-height wheel drum wrapper so highlight band is pixel-centered */}
+              <div className="relative" style={{ height: `${WHEEL_HEIGHT}px` }}>
+                {/* Highlight center band spanning both columns */}
+                <div
+                  aria-hidden
+                  style={{ height: `${ITEM_HEIGHT}px` }}
+                  className="pointer-events-none absolute left-0 right-0 top-1/2 -translate-y-1/2 rounded-2xl border border-blue-200/80 bg-blue-50/75 dark:border-sky-500/30 dark:bg-sky-500/15"
+                />
+
+                {/* Center colon divider */}
+                <span
+                  aria-hidden
+                  className="font-num pointer-events-none absolute left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 text-2xl font-extrabold text-blue-600/80 dark:text-sky-400/80"
+                >
+                  :
+                </span>
+
+                <div className="relative z-10 grid grid-cols-2 gap-6">
+                  <WheelColumn
+                    items={HOURS}
+                    selectedValue={pickerHour}
+                    onSelect={setPickerHour}
+                    open={open}
+                  />
+                  <WheelColumn
+                    items={MINUTES}
+                    selectedValue={pickerMin}
+                    onSelect={setPickerMin}
+                    open={open}
+                  />
+                </div>
+              </div>
+
+              <p className="mt-2.5 text-center text-[11px] text-slate-400">
+                เลื่อนขึ้น–ลงเพื่อเลือกเวลา หรือแตะที่ตัวเลขได้เลย
+              </p>
+            </div>
+
+            {/* Quick minute jump pills */}
+            <div className="flex items-center justify-center gap-1.5 px-5 pb-3">
+              {['00', '15', '30', '45'].map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setPickerMin(m)}
+                  className={`font-num rounded-xl px-3 py-1.5 text-xs font-bold transition active:scale-95 ${
+                    pickerMin === m
+                      ? 'bg-slate-900 text-white dark:bg-sky-500'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
+                  }`}
+                >
+                  :{m}
+                </button>
+              ))}
+            </div>
+
+            {/* Actions */}
+            <div className="grid grid-cols-2 gap-2.5 border-t border-slate-100 px-5 py-3.5 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                className="rounded-2xl border border-slate-200 bg-white py-3 text-sm font-bold text-slate-600 transition hover:bg-slate-50 active:scale-[0.98] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                onClick={confirmPicker}
+                className="flex items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-r from-blue-600 to-sky-500 py-3 text-sm font-bold text-white shadow-lg shadow-blue-600/25 transition hover:from-blue-700 hover:to-sky-600 active:scale-[0.98]"
+              >
+                <Check className="h-4.5 w-4.5 stroke-[2.8]" />
+                ตกลง ({pickerHour}:{pickerMin})
+              </button>
+            </div>
+          </motion.div>
+        </div>
+      )}
+    </AnimatePresence>
+  );
 
   return (
-    <div ref={containerRef} className="relative">
+    <div className="relative">
       {label && (
         <div className="mb-1.5 flex items-center justify-between gap-2">
           <label
@@ -177,134 +421,20 @@ export function TimePicker24({
         />
         <button
           type="button"
-          onClick={() => setOpen((prev) => !prev)}
-          title="เลือกเวลา (24 ชั่วโมง)"
-          aria-label="เปิดตัวเลือกเวลา 24 ชั่วโมง"
-          className={`flex shrink-0 items-center justify-center rounded-lg transition-colors ${
+          onClick={openPicker}
+          title="เลื่อนเลือกเวลา (24 ชั่วโมง)"
+          aria-label="เปิดตัวเลือกเวลา 24 ชั่วโมงแบบเลื่อน"
+          className={`flex shrink-0 items-center justify-center rounded-lg transition-colors active:scale-95 ${
             open
               ? 'bg-blue-600 text-white'
-              : 'bg-slate-100 text-slate-600 hover:bg-blue-50 hover:text-blue-600 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-sky-500/20 dark:hover:text-sky-300'
+              : 'bg-blue-50 text-blue-600 hover:bg-blue-100 dark:bg-sky-500/15 dark:text-sky-300 dark:hover:bg-sky-500/25'
           } ${compact ? 'h-7 w-7' : 'h-9 w-9'}`}
         >
           <Clock className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
         </button>
       </div>
 
-      <AnimatePresence>
-        {open && (
-          <motion.div
-            initial={{ opacity: 0, y: 8, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 6, scale: 0.96 }}
-            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-            className="absolute left-0 right-0 z-50 mt-2 min-w-[248px] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl shadow-slate-900/15 dark:border-slate-700 dark:bg-slate-900 dark:shadow-black/50"
-          >
-            {/* Header preview */}
-            <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/90 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-800/70">
-              <div className="flex items-baseline gap-2">
-                <span className="font-num text-xl font-extrabold tracking-wider text-blue-600 dark:text-sky-400">
-                  {curHour}:{curMin}
-                </span>
-                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                  น. (ระบบ 24 ชม.)
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setOpen(false)}
-                className="flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-blue-700 active:scale-95"
-              >
-                <Check className="h-3.5 w-3.5" />
-                ตกลง
-              </button>
-            </div>
-
-            {/* Dual picker */}
-            <div className="grid grid-cols-2 divide-x divide-slate-100 dark:divide-slate-800">
-              {/* Hours 00-23 */}
-              <div className="p-2">
-                <div className="mb-1.5 text-center text-[11px] font-semibold text-slate-400">
-                  ชั่วโมง (00–23)
-                </div>
-                <div
-                  ref={hourListRef}
-                  className="slim-scroll grid max-h-48 grid-cols-3 gap-1 overflow-y-auto pr-0.5"
-                >
-                  {HOURS.map((h) => {
-                    const active = h === curHour;
-                    return (
-                      <button
-                        key={h}
-                        type="button"
-                        data-active={active}
-                        onClick={() => selectHour(h)}
-                        className={`font-num rounded-lg py-1.5 text-xs font-bold transition active:scale-95 ${
-                          active
-                            ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/30 dark:bg-sky-500'
-                            : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
-                        }`}
-                      >
-                        {h}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Minutes 00-59 */}
-              <div className="flex flex-col justify-between p-2">
-                <div>
-                  <div className="mb-1.5 text-center text-[11px] font-semibold text-slate-400">
-                    นาที (00–59)
-                  </div>
-                  <div className="grid grid-cols-3 gap-1">
-                    {MINUTES_STEP5.map((m) => {
-                      const active = m === curMin;
-                      return (
-                        <button
-                          key={m}
-                          type="button"
-                          onClick={() => selectMinute(m)}
-                          className={`font-num rounded-lg py-1.5 text-xs font-bold transition active:scale-95 ${
-                            active
-                              ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/30 dark:bg-sky-500'
-                              : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
-                          }`}
-                        >
-                          {m}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Fine-tune ±1 minute */}
-                <div className="mt-2.5 flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-1.5 py-1 dark:border-slate-700 dark:bg-slate-800/80">
-                  <button
-                    type="button"
-                    onClick={() => stepMinute(-1)}
-                    aria-label="ลด 1 นาที"
-                    className="flex h-6 w-6 items-center justify-center rounded-md text-slate-600 transition hover:bg-white hover:shadow-sm active:scale-90 dark:text-slate-300 dark:hover:bg-slate-700"
-                  >
-                    <Minus className="h-3 w-3" />
-                  </button>
-                  <span className="font-num text-xs font-bold text-slate-700 dark:text-slate-200">
-                    :{curMin}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => stepMinute(1)}
-                    aria-label="เพิ่ม 1 นาที"
-                    className="flex h-6 w-6 items-center justify-center rounded-md text-slate-600 transition hover:bg-white hover:shadow-sm active:scale-90 dark:text-slate-300 dark:hover:bg-slate-700"
-                  >
-                    <Plus className="h-3 w-3" />
-                  </button>
-                </div>
-              </div>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {typeof document !== 'undefined' && createPortal(modalContent, document.body)}
     </div>
   );
 }
