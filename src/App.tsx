@@ -8,12 +8,14 @@ import {
   CloudOff,
   Download,
   FileBarChart2,
+  Fingerprint,
   List,
   LogOut,
   Moon,
   PlusCircle,
   Search,
   Settings,
+  ShieldCheck,
   Sun,
   Undo2,
   X,
@@ -76,6 +78,13 @@ import { SettingsModal } from './components/SettingsModal';
 import { InstallGuideModal } from './components/InstallGuideModal';
 import { LoginScreen } from './components/LoginScreen';
 import { AdminPinModal } from './components/AdminPinModal';
+import { AppLockScreen } from './components/AppLockScreen';
+import { QuickLockModal } from './components/QuickLockModal';
+import {
+  AUTO_LOCK_IDLE_MS,
+  loadQuickLockConfig,
+  type QuickLockConfig,
+} from './utils/quickLock';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -120,6 +129,16 @@ export default function App() {
   const [adminPinOpen, setAdminPinOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
+  const [quickLockOpen, setQuickLockOpen] = useState(false);
+  const [quickLockConfig, setQuickLockConfig] = useState<QuickLockConfig | null>(() => {
+    const p = loadSessionPhone();
+    return p ? loadQuickLockConfig(p) : null;
+  });
+  const [isAppLocked, setIsAppLocked] = useState<boolean>(() => {
+    const p = loadSessionPhone();
+    return p ? Boolean(loadQuickLockConfig(p)) : false;
+  });
+  const hiddenAtRef = useRef<number | null>(null);
   const [highlightKey, setHighlightKey] = useState(0);
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -255,20 +274,52 @@ export default function App() {
     }
   }, [employeesLoaded, sessionPhone, currentEmployee]);
 
+  // Sync quick-lock config when session changes
+  useEffect(() => {
+    if (!sessionPhone) {
+      setQuickLockConfig(null);
+      setIsAppLocked(false);
+      return;
+    }
+    setQuickLockConfig(loadQuickLockConfig(sessionPhone));
+  }, [sessionPhone]);
+
+  // Auto-lock when app returns from background after idle period (like banking apps)
+  useEffect(() => {
+    if (!quickLockConfig) return;
+    const onVisibility = () => {
+      if (document.hidden) {
+        hiddenAtRef.current = Date.now();
+      } else if (hiddenAtRef.current !== null) {
+        const elapsed = Date.now() - hiddenAtRef.current;
+        hiddenAtRef.current = null;
+        if (elapsed >= AUTO_LOCK_IDLE_MS) {
+          setIsAppLocked(true);
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [quickLockConfig]);
+
   // Always require admin password before opening Settings
   const requestOpenAdminSettings = () => {
     setAdminPinOpen(true);
   };
 
   const handleLogin = (emp: Employee) => {
-    saveSessionPhone(emp.phone);
-    setSessionPhone(normalizePhone(emp.phone));
+    const cleanPhone = normalizePhone(emp.phone);
+    saveSessionPhone(cleanPhone);
+    setSessionPhone(cleanPhone);
+    setQuickLockConfig(loadQuickLockConfig(cleanPhone));
+    setIsAppLocked(false);
     showToast(`ยินดีต้อนรับ ${emp.name}`, 'ok');
   };
 
   const handleLogout = () => {
     clearSessionPhone();
     setSessionPhone(null);
+    setIsAppLocked(false);
     showToast('ออกจากระบบเรียบร้อยแล้ว', 'info');
   };
 
@@ -868,6 +919,13 @@ export default function App() {
           onOpenInstall={handleTriggerInstall}
           isInstalled={isInstalled}
         />
+      ) : isAppLocked && quickLockConfig ? (
+        <AppLockScreen
+          employee={currentEmployee}
+          lockConfig={quickLockConfig}
+          onUnlock={() => setIsAppLocked(false)}
+          onLogout={handleLogout}
+        />
       ) : (
         <div className="min-h-dvh pb-24 lg:pb-12">
           {/* Top Navbar */}
@@ -943,6 +1001,25 @@ export default function App() {
                       <Moon className="h-4.5 w-4.5" />
                     )}
                   </motion.span>
+                </button>
+
+                {/* Quick Lock (PIN / Fingerprint / Face ID) button */}
+                <button
+                  type="button"
+                  onClick={() => setQuickLockOpen(true)}
+                  aria-label="ตั้งค่า PIN และลายนิ้วมือ/ใบหน้า"
+                  title="ล็อกด่วน (PIN 6 หลัก / ลายนิ้วมือ / สแกนใบหน้า)"
+                  className={`flex h-9 w-9 items-center justify-center rounded-xl border transition active:scale-90 ${
+                    quickLockConfig
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-600 hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300'
+                      : 'border-slate-200/80 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {quickLockConfig?.biometricEnabled ? (
+                    <Fingerprint className="h-4.5 w-4.5" />
+                  ) : (
+                    <ShieldCheck className="h-4.5 w-4.5" />
+                  )}
                 </button>
 
                 {/* Admin Settings button (password protected) */}
@@ -1297,6 +1374,21 @@ export default function App() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Quick Lock (PIN 6-digit + Biometric) Setup Modal */}
+      {currentEmployee && (
+        <QuickLockModal
+          open={quickLockOpen}
+          onClose={() => setQuickLockOpen(false)}
+          employee={currentEmployee}
+          currentConfig={quickLockConfig}
+          onConfigChange={(next) => {
+            setQuickLockConfig(next);
+            if (!next) setIsAppLocked(false);
+          }}
+          onLockNow={() => setIsAppLocked(true)}
+        />
+      )}
 
       {/* Admin Password Gate Modal */}
       <AdminPinModal
