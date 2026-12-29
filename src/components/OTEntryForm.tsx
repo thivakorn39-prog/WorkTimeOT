@@ -58,6 +58,7 @@ const QUICK_DURATIONS = [
 ];
 
 const HOLIDAY_BREAK_OPTIONS = [0, 0.5, 1, 1.5] as const;
+const HOLIDAY_END_PRESETS = ['17:00', '20:00', '21:00', '22:00', '23:00'] as const;
 
 type EntryMode = 'normal' | 'holiday';
 
@@ -239,12 +240,18 @@ export function OTEntryForm({
     holidayBreakHours
   );
 
-  // Detect if user entered the holiday pattern in normal mode to offer 1-click conversion
-  const matchesHolidayPatternInNormal =
-    entryMode === 'normal' &&
-    slots.length >= 2 &&
-    slots[0].startTime === '08:00' &&
-    slots[1].endTime === '20:00';
+  // Detect if user entered a full-day holiday pattern in normal mode (any end time beyond 8h)
+  const normalHolidayPreview =
+    entryMode === 'normal' && slots.length >= 2
+      ? calcHolidaySplit(slots[0], slots[1], 1)
+      : null;
+  const matchesHolidayPatternInNormal = Boolean(
+    normalHolidayPreview &&
+      normalHolidayPreview.valid &&
+      timeToMinutes(slots[0].startTime) <= 10 * 60 &&
+      normalHolidayPreview.spanHours >= 9 &&
+      normalHolidayPreview.ot3Hours > 0
+  );
 
   const totalActualHours =
     entryMode === 'holiday'
@@ -520,7 +527,7 @@ export function OTEntryForm({
                 }}
                 className="rounded-lg bg-white px-2 py-0.5 text-[10px] font-bold text-rose-600 ring-1 ring-rose-200 transition hover:bg-rose-50 dark:bg-slate-800 dark:text-rose-300 dark:ring-rose-500/30"
               >
-                ค่ามาตรฐาน 08:00–20:00
+                รีเซ็ต 08:00–20:00
               </button>
             </div>
             <div className="grid grid-cols-2 gap-2.5">
@@ -569,10 +576,36 @@ export function OTEntryForm({
                 />
                 <TimePicker24
                   id="holiday-s2-end"
-                  label="เวลาสิ้นสุด"
+                  label="เวลาสิ้นสุด (เลือกได้อิสระ)"
                   value={holidaySlot2.endTime}
                   onChange={(val) => setHolidaySlot2((p) => ({ ...p, endTime: val }))}
                 />
+              </div>
+
+              {/* Quick end-time presets (not fixed — any 24h time works including 22:00 or overnight) */}
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                {HOLIDAY_END_PRESETS.map((t) => {
+                  const active = holidaySlot2.endTime === t;
+                  return (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setHolidaySlot2((p) => ({ ...p, endTime: t }))}
+                      className={`font-num rounded-lg px-2 py-1 text-[11px] font-semibold transition active:scale-95 ${
+                        active
+                          ? 'bg-amber-500 text-white shadow-sm shadow-amber-500/25'
+                          : 'bg-white text-slate-600 ring-1 ring-amber-200/80 hover:bg-amber-50 dark:bg-slate-800 dark:text-slate-300 dark:ring-amber-500/30 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      เลิก {t}
+                    </button>
+                  );
+                })}
+                {calcDuration(holidaySlot1.startTime, holidaySlot2.endTime).overnight && (
+                  <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
+                    ข้ามวัน +1
+                  </span>
+                )}
               </div>
             </div>
           ) : (
@@ -898,14 +931,16 @@ export function OTEntryForm({
         เพิ่มช่วงเวลาอีกช่วงในวันนี้
       </button>
 
-      {/* Smart 1-click holiday conversion suggestion when normal slots match 08:00–20:00 */}
-      {matchesHolidayPatternInNormal && (
+      {/* Smart 1-click holiday conversion suggestion when normal slots span > 8h */}
+      {matchesHolidayPatternInNormal && normalHolidayPreview && (
         <button
           type="button"
           onClick={switchToHolidayWithCurrentSlots}
           className="mt-3 flex w-full items-center justify-between gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-left text-xs font-bold text-rose-700 transition hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-200"
         >
-          <span>ตรวจพบเวลาวันหยุด — แปลงเป็น OT 1× (8 ชม.) + OT 3× (3 ชม.)</span>
+          <span>
+            ตรวจพบเวลาวันหยุด — แปลงเป็น OT 1× ({formatHours(normalHolidayPreview.ot1Hours)} ชม.) + OT 3× ({formatHours(normalHolidayPreview.ot3Hours)} ชม.)
+          </span>
           <span className="shrink-0 rounded-lg bg-rose-600 px-2 py-1 text-[10px] text-white">
             คำนวณอัตโนมัติ
           </span>
