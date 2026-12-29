@@ -1,0 +1,245 @@
+rules_version = '2';
+
+// ===============================================================
+// WorkTime OT — Cloud Firestore Security Rules (Prototype)
+// ===============================================================
+//
+// IMPORTANT SECURITY WARNING:
+// This app does NOT currently use Firebase Authentication yet.
+// It connects directly to Firestore as a personal OT tracker, so
+// read/write rules below intentionally allow unauthenticated access
+// ONLY to `/otEntries/{entryId}` and `/appSettings/default`, gated
+// by strict schema, type, format, range, and size validation.
+//
+// Because there is no auth check yet, anyone who discovers your
+// Firebase projectId/config can read, modify, or delete records in
+// those two paths (within schema bounds).
+//
+// Before sharing this app broadly or using it for multiple users:
+//   1. Enable Firebase Authentication (e.g. Google / Email / Anonymous).
+//   2. Uncomment the `isAuthenticated()` checks below (i.e. require
+//      `request.auth != null`).
+//   3. For multi-user isolation, scope documents per user under
+//      `/users/{userId}/otEntries/{entryId}` and
+//      `/users/{userId}/appSettings/default` (or store an immutable
+//      `ownerUid == request.auth.uid` field and enforce ownership).
+//   4. Prefer Firestore `timestamp` fields set via `serverTimestamp()`
+//      instead of client-supplied epoch ms for tamper-proof auditing.
+//
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Collection: otEntries
+// Document ID: entryId (string, 1..128 chars; auto-ID or restored ID)
+// Fields:
+//   - date: string (required, YYYY-MM-DD, month 01-12, day 01-31)
+//   - startTime: string (required, 24-hour HH:mm, 00:00-23:59)
+//   - endTime: string (required, 24-hour HH:mm, 00:00-23:59)
+//   - overnight: bool (required)
+//   - otRate: number (required, strictly one of 1, 1.5, 3)
+//   - hours: number (required, > 0 and <= 24)
+//   - manualHours: bool (optional)
+//   - incentiveHours: number (required, >= 0 and <= 72, matches hours * otRate ± 0.01)
+//   - note: string (optional, 0..120 chars)
+//   - createdAt: number (required, epoch ms in [0, 4102444800000], immutable on update)
+//   - updatedAt: number (required, epoch ms in [0, 4102444800000], >= createdAt)
+//
+// Collection: appSettings
+// Document ID: "default" only (all other docIds denied)
+// Fields:
+//   - displayName: string (required, 0..60 chars)
+//   - hourlyWage: number (required, >= 0 and <= 100000)
+//   - theme: string (required, strictly one of 'light', 'dark', 'system')
+//   - defaultRate: number (required, strictly one of 1, 1.5, 3)
+//   - defaultStartTime: string (required, 24-hour HH:mm, 00:00-23:59)
+//   - defaultEndTime: string (required, 24-hour HH:mm, 00:00-23:59)
+//
+// All other paths: explicitly denied.
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Ready for when Firebase Auth is enabled:
+    // function isAuthenticated() {
+    //   return request.auth != null;
+    // }
+
+    // Validate required keys exist on document map
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    // Validate document contains no extraneous/undefined fields
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    // Ensure specified fields cannot be modified during an update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate document ID length to prevent oversized keys
+    function isValidDocId(docId) {
+      return docId is string && docId.size() > 0 && docId.size() <= 128;
+    }
+
+    // Validate YYYY-MM-DD format (month 01-12, day 01-31).
+    // Note: regex checks format and basic bounds only, not calendar
+    // edge cases such as Feb 30/31.
+    function isValidDateString(value) {
+      return value is string &&
+        value.size() == 10 &&
+        value.matches("^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$");
+    }
+
+    // Validate strict 24-hour HH:mm format (00:00 to 23:59)
+    function isValidTime24(value) {
+      return value is string &&
+        value.size() == 5 &&
+        value.matches("^([01]\\d|2[0-3]):[0-5]\\d$");
+    }
+
+    // Validate OT multiplier rate enum (1, 1.5, or 3)
+    function isValidOTRate(value) {
+      return value is number && value in [1, 1.5, 3];
+    }
+
+    // Validate client-supplied epoch millisecond timestamp
+    // Upper bound: 4102444800000 (2100-01-01T00:00:00.000Z)
+    function isValidEpochMs(value) {
+      return value is number && value >= 0 && value <= 4102444800000;
+    }
+
+    // ===============================================================
+    // Domain Validators (used in BOTH create and update)
+    // ===============================================================
+
+    function isValidOTEntry(data) {
+      let requiredFields = [
+        'date',
+        'startTime',
+        'endTime',
+        'overnight',
+        'otRate',
+        'hours',
+        'incentiveHours',
+        'createdAt',
+        'updatedAt'
+      ];
+      let allowedFields = [
+        'date',
+        'startTime',
+        'endTime',
+        'overnight',
+        'otRate',
+        'hours',
+        'manualHours',
+        'incentiveHours',
+        'note',
+        'createdAt',
+        'updatedAt'
+      ];
+
+      return hasRequiredFields(data, requiredFields) &&
+        hasOnlyAllowedFields(data, allowedFields) &&
+        isValidDateString(data.date) &&
+        isValidTime24(data.startTime) &&
+        isValidTime24(data.endTime) &&
+        data.overnight is bool &&
+        isValidOTRate(data.otRate) &&
+        data.hours is number &&
+        data.hours > 0 &&
+        data.hours <= 24 &&
+        (!('manualHours' in data) || data.manualHours is bool) &&
+        data.incentiveHours is number &&
+        data.incentiveHours >= 0 &&
+        data.incentiveHours <= 72 &&
+        // Tolerance of 0.01 accommodates client round2(hours * otRate)
+        // (e.g. 0.33 * 1.5 = 0.495 -> 0.50, diff = 0.005).
+        math.abs(data.incentiveHours - (data.hours * data.otRate)) <= 0.01 &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 120)) &&
+        isValidEpochMs(data.createdAt) &&
+        isValidEpochMs(data.updatedAt) &&
+        data.updatedAt >= data.createdAt;
+    }
+
+    function isValidAppSettings(data) {
+      let fields = [
+        'displayName',
+        'hourlyWage',
+        'theme',
+        'defaultRate',
+        'defaultStartTime',
+        'defaultEndTime'
+      ];
+
+      return hasRequiredFields(data, fields) &&
+        hasOnlyAllowedFields(data, fields) &&
+        data.displayName is string &&
+        data.displayName.size() <= 60 &&
+        data.hourlyWage is number &&
+        data.hourlyWage >= 0 &&
+        data.hourlyWage <= 100000 &&
+        data.theme is string &&
+        data.theme in ['light', 'dark', 'system'] &&
+        isValidOTRate(data.defaultRate) &&
+        isValidTime24(data.defaultStartTime) &&
+        isValidTime24(data.defaultEndTime);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /otEntries/{entryId} {
+      // TODO (Auth): Change to `if request.auth != null;` once Firebase Auth is enabled.
+      allow read: if true;
+
+      // Covers addDoc, writeBatch().set, and undo/restore setDoc after deletion.
+      // TODO (Auth): Prefix with `request.auth != null &&` once Firebase Auth is enabled.
+      allow create: if isValidDocId(entryId) &&
+        isValidOTEntry(request.resource.data);
+
+      // Covers updateDoc and undo/restore setDoc overwriting an existing doc.
+      // Preserves `createdAt` as immutable.
+      // TODO (Auth): Prefix with `request.auth != null &&` once Firebase Auth is enabled.
+      allow update: if isValidDocId(entryId) &&
+        isValidOTEntry(request.resource.data) &&
+        areImmutableFieldsUnchanged(['createdAt']);
+
+      // TODO (Auth): Change to `if request.auth != null;` once Firebase Auth is enabled.
+      allow delete: if true;
+    }
+
+    match /appSettings/{docId} {
+      // Only the singleton `default` settings document is accessible.
+      // TODO (Auth): Change to `if request.auth != null && docId == 'default';` once Firebase Auth is enabled.
+      allow read: if docId == 'default';
+
+      // Covers setDoc(..., settings, { merge: true }) on initial creation.
+      // TODO (Auth): Prefix with `request.auth != null &&` once Firebase Auth is enabled.
+      allow create: if docId == 'default' &&
+        isValidAppSettings(request.resource.data);
+
+      // Covers subsequent setDoc(..., settings, { merge: true }) saves.
+      // TODO (Auth): Prefix with `request.auth != null &&` once Firebase Auth is enabled.
+      allow update: if docId == 'default' &&
+        isValidAppSettings(request.resource.data);
+
+      // Settings document should never be deleted by the client.
+      allow delete: if false;
+    }
+
+    // Default deny: block all other collections, subcollections, and documents.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
