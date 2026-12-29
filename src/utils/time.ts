@@ -48,12 +48,59 @@ export function formatHours(value: number): string {
   });
 }
 
-/** Format currency in THB */
+/** Format currency in THB with 2 decimal places when needed */
 export function formatTHB(value: number): string {
   return value.toLocaleString('th-TH', {
     minimumFractionDigits: 0,
     maximumFractionDigits: 0,
   });
+}
+
+export function formatTHBExact(value: number): string {
+  return value.toLocaleString('th-TH', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+/** Return 21st-to-20th payroll cycle range containing dateISO (shifted by cycleOffset) */
+export function getPayrollCycleRange(
+  dateISO: string = getTodayISO(),
+  cycleOffset = 0
+): { startDate: string; endDate: string } {
+  const [y, m, d] = dateISO.split('-').map(Number);
+  const year = y || new Date().getFullYear();
+  const month = m || 1;
+  const day = d || 1;
+
+  // Cycle starts on 21st of current month if day >= 21, else 21st of previous month
+  const startBase = new Date(year, month - 1 + (day >= 21 ? 0 : -1) + cycleOffset, 21);
+  const endBase = new Date(startBase.getFullYear(), startBase.getMonth() + 1, 20);
+
+  return {
+    startDate: `${startBase.getFullYear()}-${pad2(startBase.getMonth() + 1)}-${pad2(startBase.getDate())}`,
+    endDate: `${endBase.getFullYear()}-${pad2(endBase.getMonth() + 1)}-${pad2(endBase.getDate())}`,
+  };
+}
+
+/** Return 1st-to-last-day range for a given YYYY-MM */
+export function getCalendarMonthRange(monthISO: string = getCurrentMonthISO()): {
+  startDate: string;
+  endDate: string;
+} {
+  const [y, m] = monthISO.split('-').map(Number);
+  const lastDay = new Date(y, m || 1, 0).getDate();
+  return {
+    startDate: `${y}-${pad2(m || 1)}-01`,
+    endDate: `${y}-${pad2(m || 1)}-${pad2(lastDay)}`,
+  };
+}
+
+/** Format YYYY-MM-DD as DD/MM/YYYY for compact range labels */
+export function formatDateSlash(dateISO: string): string {
+  const [y, m, d] = dateISO.split('-');
+  if (!y || !m || !d) return dateISO;
+  return `${d}/${m}/${y}`;
 }
 
 /** Calculate duration in hours between two 24h times, handling overnight */

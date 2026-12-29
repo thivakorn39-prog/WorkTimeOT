@@ -7,6 +7,7 @@ import {
   Cloud,
   CloudOff,
   Download,
+  FileBarChart2,
   List,
   LogOut,
   Moon,
@@ -70,6 +71,7 @@ import { SummaryHero } from './components/SummaryHero';
 import { OTEntryForm } from './components/OTEntryForm';
 import { DayGroupCard } from './components/DayGroupCard';
 import { MonthlyCalendar } from './components/MonthlyCalendar';
+import { ReportView } from './components/ReportView';
 import { SettingsModal } from './components/SettingsModal';
 import { InstallGuideModal } from './components/InstallGuideModal';
 import { LoginScreen } from './components/LoginScreen';
@@ -87,8 +89,8 @@ interface ToastState {
   undoEntry?: OTEntry;
 }
 
-type MobileTab = 'record' | 'list' | 'calendar';
-type DesktopView = 'list' | 'calendar';
+type MobileTab = 'record' | 'list' | 'calendar' | 'report';
+type DesktopView = 'list' | 'calendar' | 'report';
 
 export default function App() {
   const [entries, setEntries] = useState<OTEntry[]>([]);
@@ -104,7 +106,7 @@ export default function App() {
   const [desktopView, setDesktopView] = useState<DesktopView>('list');
   const [mobileTab, setMobileTab] = useState<MobileTab>(() => {
     const param = new URLSearchParams(window.location.search).get('tab');
-    if (param === 'calendar' || param === 'record' || param === 'list') return param;
+    if (param === 'calendar' || param === 'record' || param === 'list' || param === 'report') return param;
     return 'record';
   });
 
@@ -724,6 +726,7 @@ export default function App() {
               [
                 { id: 'list' as const, icon: List, label: 'รายการ' },
                 { id: 'calendar' as const, icon: CalendarIcon, label: 'ปฏิทิน' },
+                { id: 'report' as const, icon: FileBarChart2, label: 'รายงาน' },
               ] as const
             ).map((v) => {
               const Icon = v.icon;
@@ -1039,7 +1042,45 @@ export default function App() {
               </div>
 
               <div className="lg:col-span-7 xl:col-span-8">
-                {renderFilterToolbar(true)}
+                {desktopView !== 'report' ? (
+                  renderFilterToolbar(true)
+                ) : (
+                  <div className="mb-4 hidden items-center justify-end lg:flex">
+                    <div className="flex items-center gap-1 rounded-2xl border border-slate-200/80 bg-white p-1 dark:border-slate-800 dark:bg-[#111a2d]">
+                      {(
+                        [
+                          { id: 'list' as const, icon: List, label: 'รายการ' },
+                          { id: 'calendar' as const, icon: CalendarIcon, label: 'ปฏิทิน' },
+                          { id: 'report' as const, icon: FileBarChart2, label: 'รายงาน' },
+                        ] as const
+                      ).map((v) => {
+                        const Icon = v.icon;
+                        const active = desktopView === v.id;
+                        return (
+                          <button
+                            key={v.id}
+                            type="button"
+                            onClick={() => setDesktopView(v.id)}
+                            className={`relative flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                              active
+                                ? 'text-blue-700 dark:text-sky-300'
+                                : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+                            }`}
+                          >
+                            {active && (
+                              <motion.span
+                                layoutId="desktop-view-pill"
+                                className="absolute inset-0 -z-0 rounded-xl bg-blue-50 dark:bg-sky-500/20"
+                              />
+                            )}
+                            <Icon className="relative z-10 h-3.5 w-3.5" />
+                            <span className="relative z-10">{v.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
                 <AnimatePresence mode="wait">
                   {desktopView === 'list' ? (
                     <motion.div
@@ -1051,7 +1092,7 @@ export default function App() {
                     >
                       {renderDayList()}
                     </motion.div>
-                  ) : (
+                  ) : desktopView === 'calendar' ? (
                     <motion.div
                       key="desk-cal"
                       initial={{ opacity: 0, y: 8 }}
@@ -1060,6 +1101,21 @@ export default function App() {
                       transition={{ duration: 0.2 }}
                     >
                       {renderCalendarWithDayDetail()}
+                    </motion.div>
+                  ) : (
+                    <motion.div
+                      key="desk-report"
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -8 }}
+                      transition={{ duration: 0.2 }}
+                    >
+                      <ReportView
+                        entries={userEntries}
+                        adminHourlyWage={settings.hourlyWage}
+                        employeeName={currentEmployee.name}
+                        employeePhone={currentEmployee.phone}
+                      />
                     </motion.div>
                   )}
                 </AnimatePresence>
@@ -1131,6 +1187,23 @@ export default function App() {
                     {renderCalendarWithDayDetail()}
                   </motion.div>
                 )}
+
+                {mobileTab === 'report' && (
+                  <motion.div
+                    key="mob-report"
+                    initial={{ opacity: 0, x: -12 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: 12 }}
+                    transition={{ duration: 0.2 }}
+                  >
+                    <ReportView
+                      entries={userEntries}
+                      adminHourlyWage={settings.hourlyWage}
+                      employeeName={currentEmployee.name}
+                      employeePhone={currentEmployee.phone}
+                    />
+                  </motion.div>
+                )}
               </AnimatePresence>
             </div>
           </main>
@@ -1138,13 +1211,14 @@ export default function App() {
           {/* Mobile Bottom Navigation */}
           <nav
             aria-label="เมนูหลักมือถือ"
-            className="pb-safe fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200/80 bg-white/90 px-3 pt-1.5 backdrop-blur-xl dark:border-slate-800 dark:bg-[#0b1120]/90 lg:hidden"
+            className="pb-safe fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200/80 bg-white/90 px-2 pt-1.5 backdrop-blur-xl dark:border-slate-800 dark:bg-[#0b1120]/90 lg:hidden"
           >
-            <div className="mx-auto grid max-w-md grid-cols-4 gap-1">
+            <div className="mx-auto grid max-w-md grid-cols-5 gap-0.5">
               {[
                 { id: 'record', label: 'บันทึก', icon: PlusCircle },
                 { id: 'list', label: 'รายการ', icon: List },
                 { id: 'calendar', label: 'ปฏิทิน', icon: CalendarIcon },
+                { id: 'report', label: 'รายงาน', icon: FileBarChart2 },
                 { id: 'settings', label: 'ตั้งค่า', icon: Settings },
               ].map((item) => {
                 const Icon = item.icon;
