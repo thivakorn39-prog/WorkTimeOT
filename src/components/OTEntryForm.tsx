@@ -25,7 +25,6 @@ import {
   timeToMinutes,
 } from '../utils/time';
 import { TimePicker24 } from './TimePicker24';
-import { RateSelector } from './RateSelector';
 
 interface OTEntryFormProps {
   selectedDate: string;
@@ -136,9 +135,11 @@ export function OTEntryForm({
   hourlyWage = 0,
   highlightKey = 0,
 }: OTEntryFormProps) {
+  const NORMAL_OT_RATE: OTRate = 1.5;
+
   const [entryMode, setEntryMode] = useState<EntryMode>('normal');
   const [slots, setSlots] = useState<OTSlotDraft[]>(() => [
-    createDraft(defaultStartTime, defaultEndTime, defaultRate),
+    createDraft(defaultStartTime, defaultEndTime, NORMAL_OT_RATE),
   ]);
   const [holidaySlot1, setHolidaySlot1] = useState({ startTime: '08:00', endTime: '12:30' });
   const [holidaySlot2, setHolidaySlot2] = useState({ startTime: '12:00', endTime: '20:00' });
@@ -153,7 +154,7 @@ export function OTEntryForm({
   useEffect(() => {
     setSlots((prev) => {
       if (prev.length === 1 && !prev[0].note && !prev[0].manualHours) {
-        return [createDraft(defaultStartTime, defaultEndTime, defaultRate, prev[0].tempId)];
+        return [createDraft(defaultStartTime, defaultEndTime, NORMAL_OT_RATE, prev[0].tempId)];
       }
       return prev;
     });
@@ -195,13 +196,13 @@ export function OTEntryForm({
           createDraft(
             SECOND_SLOT_DEFAULT.startTime,
             SECOND_SLOT_DEFAULT.endTime,
-            last?.otRate ?? defaultRate
+            NORMAL_OT_RATE
           ),
         ];
       }
       const nextStart = last ? addMinutesToTime(last.endTime, 60) : defaultStartTime;
       const nextEnd = addMinutesToTime(nextStart, 120);
-      return [...prev, createDraft(nextStart, nextEnd, last?.otRate ?? defaultRate)];
+      return [...prev, createDraft(nextStart, nextEnd, NORMAL_OT_RATE)];
     });
   };
 
@@ -210,7 +211,7 @@ export function OTEntryForm({
   };
 
   const resetForm = () => {
-    setSlots([createDraft(defaultStartTime, defaultEndTime, defaultRate)]);
+    setSlots([createDraft(defaultStartTime, defaultEndTime, NORMAL_OT_RATE)]);
     setFormError(null);
   };
 
@@ -348,7 +349,7 @@ export function OTEntryForm({
           startTime: s.startTime,
           endTime: s.endTime,
           overnight,
-          otRate: s.otRate,
+          otRate: NORMAL_OT_RATE,
           hours: round2(Number(s.hours) || 0),
           manualHours: s.manualHours,
           note: s.note.trim(),
@@ -358,7 +359,7 @@ export function OTEntryForm({
       setSavedFlash(true);
       setTimeout(() => setSavedFlash(false), 1600);
       // Prepare next slot smartly for quick multi-slot logging
-      setSlots([createDraft(defaultStartTime, defaultEndTime, slots[0]?.otRate ?? defaultRate)]);
+      setSlots([createDraft(defaultStartTime, defaultEndTime, NORMAL_OT_RATE)]);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'บันทึกไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
     } finally {
@@ -818,21 +819,14 @@ export function OTEntryForm({
                   })}
                 </div>
 
-                {/* OT Incentive Rate */}
-                <div className="mt-3.5">
-                  <div className="mb-1.5 flex items-center justify-between">
-                    <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                      OT Incentive
-                    </span>
-                    <span className="text-[11px] text-slate-400">
-                      เลือกตัวคูณ 1 / 1.5 / 3
-                    </span>
-                  </div>
-                  <RateSelector
-                    value={slot.otRate}
-                    onChange={(rate) => updateSlot(slot.tempId, (s) => ({ ...s, otRate: rate }))}
-                    layoutId={`form-rate-${slot.tempId}`}
-                  />
+                {/* Fixed OT Incentive Rate for Normal Workday (1.5x) */}
+                <div className="mt-3.5 flex items-center justify-between rounded-xl border border-amber-200/80 bg-amber-50/70 px-3 py-2 dark:border-amber-500/30 dark:bg-amber-950/30">
+                  <span className="text-xs font-semibold text-amber-900 dark:text-amber-200">
+                    OT Incentive (วันทำงานปกติ)
+                  </span>
+                  <span className="font-num rounded-full bg-amber-500 px-2.5 py-0.5 text-xs font-extrabold text-white shadow-sm shadow-amber-500/25">
+                    1.5×
+                  </span>
                 </div>
 
                 {/* Hours & Calculated Incentive Hours */}
