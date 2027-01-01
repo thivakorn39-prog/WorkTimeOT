@@ -30,6 +30,7 @@ import {
   type OtpPurpose,
   type SendOtpResult,
 } from '../services/otpService';
+import { loadQuickLockConfig } from '../utils/quickLock';
 import { OtpVerifyModal } from './OtpVerifyModal';
 
 interface LoginScreenProps {
@@ -134,7 +135,7 @@ export function LoginScreen({
     }
   };
 
-  const handleLoginSubmit = (e: React.FormEvent) => {
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setHintBanner(null);
@@ -158,7 +159,48 @@ export function LoginScreen({
       return;
     }
 
-    onLogin(found);
+    // Security check after logout:
+    // 1) If this device has a 6-digit PIN configured, hand off to App to lock behind AppLockScreen.
+    const existingPin = loadQuickLockConfig(normalized);
+    if (existingPin) {
+      onLogin(found);
+      return;
+    }
+
+    // 2) No local PIN on this device, but account has a bound email -> require Email OTP before login!
+    if (found.email) {
+      setBusy(true);
+      try {
+        const masked = maskEmailHint(found.email);
+        setHintBanner(`เพื่อความปลอดภัย กรุณายืนยันรหัส OTP ที่ส่งไปยัง ${masked}`);
+        const sendResult = await sendEmailOtp({
+          email: found.email,
+          recipientName: found.name,
+          purpose: 'recover-login',
+          settings,
+        });
+        setPendingOtp({
+          email: found.email,
+          name: found.name,
+          phone: normalized,
+          purpose: 'recover-login',
+          sendResult,
+          targetEmployee: found,
+        });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'ส่งรหัส OTP ไม่สำเร็จ กรุณาลองใหม่');
+        setShakeKey((k) => k + 1);
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    // 3) Neither local PIN nor bound email exists -> block bare phone-only login
+    setError(
+      'เพื่อความปลอดภัย บัญชีนี้ยังไม่ได้ตั้ง PIN หรือผูกอีเมล — กรุณาสลับไปแท็บ “สมัครสมาชิก” เพื่อผูกอีเมลยืนยัน OTP หรือติดต่อแอดมิน'
+    );
+    setShakeKey((k) => k + 1);
   };
 
   const handleRegisterSubmit = async (e: React.FormEvent) => {
@@ -597,13 +639,20 @@ export function LoginScreen({
               </motion.div>
             )}
 
+            {hintBanner && (
+              <div className="rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-center text-xs font-semibold text-blue-700 dark:border-sky-500/30 dark:bg-sky-950/40 dark:text-sky-300">
+                {hintBanner}
+              </div>
+            )}
+
             <motion.button
               type="submit"
+              disabled={busy}
               whileTap={{ scale: 0.98 }}
-              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-blue-600 to-sky-500 py-3.5 text-sm font-bold text-white shadow-lg shadow-blue-600/30 transition hover:from-blue-700 hover:to-sky-600"
+              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-blue-600 to-sky-500 py-3.5 text-sm font-bold text-white shadow-lg shadow-blue-600/30 transition hover:from-blue-700 hover:to-sky-600 disabled:opacity-60"
             >
               <UserCheck className="h-4.5 w-4.5" />
-              เข้าสู่ระบบ
+              {busy ? 'กำลังตรวจสอบ...' : 'เข้าสู่ระบบ'}
               <ArrowRight className="h-4 w-4" />
             </motion.button>
 

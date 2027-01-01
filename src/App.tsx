@@ -106,7 +106,6 @@ import {
   type VoicePrefs,
 } from './utils/voice';
 import {
-  AUTO_LOCK_IDLE_MS,
   clearAllQuickLocks,
   deleteQuickLockConfig,
   loadQuickLockConfig,
@@ -177,11 +176,9 @@ export default function App() {
     const p = loadSessionPhone();
     return p ? loadQuickLockConfig(p) : null;
   });
-  const [isAppLocked, setIsAppLocked] = useState<boolean>(() => {
-    const p = loadSessionPhone();
-    return p ? Boolean(loadQuickLockConfig(p)) : false;
-  });
-  const hiddenAtRef = useRef<number | null>(null);
+  // Keep session unlocked when the user merely closed/reopened the app without logging out.
+  // PIN/OTP verification is enforced when explicitly logging back in after Logout (or manual Lock).
+  const [isAppLocked, setIsAppLocked] = useState<boolean>(false);
   const [highlightKey, setHighlightKey] = useState(0);
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -327,24 +324,6 @@ export default function App() {
     setQuickLockConfig(loadQuickLockConfig(sessionPhone));
   }, [sessionPhone]);
 
-  // Auto-lock when app returns from background after idle period (like banking apps)
-  useEffect(() => {
-    if (!quickLockConfig) return;
-    const onVisibility = () => {
-      if (document.hidden) {
-        hiddenAtRef.current = Date.now();
-      } else if (hiddenAtRef.current !== null) {
-        const elapsed = Date.now() - hiddenAtRef.current;
-        hiddenAtRef.current = null;
-        if (elapsed >= AUTO_LOCK_IDLE_MS) {
-          setIsAppLocked(true);
-        }
-      }
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, [quickLockConfig]);
-
   // Open employee settings for employees, admin settings for logged-in admins
   const handleOpenSettings = () => {
     if (isAdminSession) {
@@ -377,8 +356,17 @@ export default function App() {
     setSessionPhone(cleanPhone);
     const existingLock = loadQuickLockConfig(cleanPhone);
     setQuickLockConfig(existingLock);
+    setShowPinSetup(false);
+
+    // After explicit logout, ALWAYS require PIN/biometric verification if a PIN is set
+    if (existingLock) {
+      setIsAppLocked(true);
+      showToast('กรุณาใส่รหัส PIN หรือสแกนเพื่อเข้าสู่ระบบ', 'info');
+      return;
+    }
+
     setIsAppLocked(false);
-    if (!existingLock && !hasDismissedPinPrompt(cleanPhone)) {
+    if (!hasDismissedPinPrompt(cleanPhone)) {
       setShowPinSetup(true);
     } else {
       showToast(`ยินดีต้อนรับ ${emp.name}`, 'ok');
@@ -1567,13 +1555,13 @@ export default function App() {
                   </button>
                 )}
 
-                {/* Settings button (employee settings for users, admin settings for admins) */}
+                {/* Settings button (desktop only — on mobile use bottom nav Settings so there's only one) */}
                 <button
                   type="button"
                   onClick={handleOpenSettings}
                   aria-label={isAdminSession ? 'ตั้งค่าระบบ (แอดมิน)' : 'ตั้งค่าของฉัน'}
                   title={isAdminSession ? 'ตั้งค่าระบบ (แอดมิน)' : 'ตั้งค่าของฉัน'}
-                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200/80 bg-white text-slate-600 transition hover:bg-slate-50 active:scale-90 dark:border-slate-700/80 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                  className="hidden h-9 w-9 items-center justify-center rounded-xl border border-slate-200/80 bg-white text-slate-600 transition hover:bg-slate-50 active:scale-90 dark:border-slate-700/80 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 lg:flex"
                 >
                   <Settings className="h-4.5 w-4.5" />
                 </button>
