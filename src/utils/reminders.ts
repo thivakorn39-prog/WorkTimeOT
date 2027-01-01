@@ -1,5 +1,13 @@
 import { isValidTime24, pad2 } from './time';
 import { speakThai, type VoicePrefs } from './voice';
+import {
+  clearNativeScheduledReminders,
+  getNativeNotificationPermission,
+  isNativeApp,
+  requestNativeNotificationPermission,
+  showNativeInstantNotification,
+  syncNativeScheduledReminders,
+} from './nativeReminders';
 
 export const DEFAULT_REMINDER_MESSAGE = 'อย่าลืมลงบันทึกOTการทำงานด้วยนะ';
 const REMINDER_PREFS_KEY = 'worktime_ot_reminders_v1';
@@ -100,13 +108,27 @@ export function saveReminderPrefs(prefs: ReminderPrefs, phone?: string | null): 
 export type NotificationPermissionState = NotificationPermission | 'unsupported';
 
 export function getNotificationPermission(): NotificationPermissionState {
+  if (isNativeApp()) {
+    // Synchronous fallback for initial render; components should refresh via refreshNotificationPermission()
+    return 'default';
+  }
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return 'unsupported';
   }
   return Notification.permission;
 }
 
+export async function refreshNotificationPermission(): Promise<NotificationPermissionState> {
+  if (isNativeApp()) {
+    return await getNativeNotificationPermission();
+  }
+  return getNotificationPermission();
+}
+
 export async function requestNotificationPermission(): Promise<NotificationPermissionState> {
+  if (isNativeApp()) {
+    return await requestNativeNotificationPermission();
+  }
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return 'unsupported';
   }
@@ -117,12 +139,31 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
   }
 }
 
-/** Display a native phone/desktop notification (prefers Service Worker for Android/iOS PWA) */
+export async function syncPlatformReminders(
+  prefs: ReminderPrefs,
+  active: boolean
+): Promise<void> {
+  if (!isNativeApp()) return;
+  if (!active) {
+    await clearNativeScheduledReminders();
+    return;
+  }
+  await syncNativeScheduledReminders(prefs);
+}
+
+/** Display a native phone/desktop notification (uses Capacitor LocalNotifications on APK, SW on web) */
 export async function showDeviceNotification(params: {
   title: string;
   body: string;
   tag?: string;
 }): Promise<boolean> {
+  if (isNativeApp()) {
+    return await showNativeInstantNotification({
+      title: params.title,
+      body: params.body,
+    });
+  }
+
   if (getNotificationPermission() !== 'granted') return false;
 
   const options: NotificationOptions & {

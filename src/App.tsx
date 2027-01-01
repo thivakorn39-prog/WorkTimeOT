@@ -99,8 +99,13 @@ import {
   fireReminderAlert,
   getDueReminders,
   loadReminderPrefs,
+  syncPlatformReminders,
   type ReminderPrefs,
 } from './utils/reminders';
+import {
+  isNativeApp,
+  registerNativeNotificationListeners,
+} from './utils/nativeReminders';
 import {
   buildOtSavedSpeech,
   loadVoicePrefs,
@@ -342,8 +347,44 @@ export default function App() {
     setReminderPrefs(loadReminderPrefs(sessionPhone));
   }, [sessionPhone]);
 
-  // Periodic scheduler for multi-time OT logging reminders (device notification + Thai voice)
+  // Keep latest reminder/voice prefs in refs for native notification listener callbacks
+  const reminderPrefsRef = useRef(reminderPrefs);
+  const voicePrefsRef = useRef(voicePrefs);
   useEffect(() => {
+    reminderPrefsRef.current = reminderPrefs;
+  }, [reminderPrefs]);
+  useEffect(() => {
+    voicePrefsRef.current = voicePrefs;
+  }, [voicePrefs]);
+
+  // Register Capacitor native notification listeners (tap opens record tab, foreground speaks Thai)
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    registerNativeNotificationListeners({
+      onTap: () => {
+        setSelectedDate(getTodayISO());
+        setMonthISO(getCurrentMonthISO());
+        setMobileTab('record');
+        setHighlightKey((k) => k + 1);
+      },
+      onForegroundReceive: (title, body) => {
+        setActiveReminderBanner({ title, message: body });
+        if (reminderPrefsRef.current.speakEnabled) {
+          speakThai(body, { ...voicePrefsRef.current, enabled: true });
+        }
+      },
+    });
+  }, []);
+
+  // Sync OS-level scheduled alarms on Capacitor Android APK
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    void syncPlatformReminders(reminderPrefs, !isAdminSession && Boolean(currentEmployee));
+  }, [reminderPrefs, isAdminSession, currentEmployee]);
+
+  // Periodic scheduler for web/PWA OT logging reminders (APK uses native OS AlarmManager above)
+  useEffect(() => {
+    if (isNativeApp()) return;
     if (isAdminSession || !currentEmployee || !reminderPrefs.enabled) return;
 
     const myPhone = normalizePhone(currentEmployee.phone);

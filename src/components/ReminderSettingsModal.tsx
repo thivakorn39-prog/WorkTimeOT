@@ -16,12 +16,15 @@ import {
   fireReminderAlert,
   formatReminderDaysThai,
   getNotificationPermission,
+  refreshNotificationPermission,
   requestNotificationPermission,
   saveReminderPrefs,
+  syncPlatformReminders,
   type NotificationPermissionState,
   type ReminderItem,
   type ReminderPrefs,
 } from '../utils/reminders';
+import { isNativeApp } from '../utils/nativeReminders';
 import type { VoicePrefs } from '../utils/voice';
 import { TimePicker24 } from './TimePicker24';
 
@@ -54,13 +57,14 @@ export function ReminderSettingsModal({
 
   useEffect(() => {
     if (open) {
-      setPermission(getNotificationPermission());
+      void refreshNotificationPermission().then(setPermission);
     }
   }, [open]);
 
   const update = (patch: Partial<ReminderPrefs>) => {
     const next: ReminderPrefs = { ...prefs, ...patch };
     saveReminderPrefs(next, employeePhone);
+    void syncPlatformReminders(next, true);
     onChange(next);
   };
 
@@ -68,9 +72,10 @@ export function ReminderSettingsModal({
     const res = await requestNotificationPermission();
     setPermission(res);
     if (res === 'granted') {
+      void syncPlatformReminders(prefs, true);
       onNotifyToast?.('เปิดสิทธิ์แจ้งเตือนบนหน้าจอโทรศัพท์เรียบร้อยแล้ว!', 'ok');
     } else if (res === 'denied') {
-      onNotifyToast?.('สิทธิ์แจ้งเตือนถูกบล็อก กรุณาเปิดในตั้งค่าเบราว์เซอร์', 'err');
+      onNotifyToast?.('สิทธิ์แจ้งเตือนถูกบล็อก กรุณาเปิดในตั้งค่าแอป/เบราว์เซอร์', 'err');
     }
   };
 
@@ -475,9 +480,17 @@ export function ReminderSettingsModal({
                 </button>
               </div>
 
-              {/* Honest technical note about PWA background reminders */}
+              {/* Platform-aware technical note */}
               <p className="rounded-xl bg-slate-100 px-3 py-2 text-[10.5px] leading-relaxed text-slate-500 dark:bg-slate-800/70 dark:text-slate-400">
-                <strong>หมายเหตุสำหรับเว็บแอป (PWA):</strong> เสียงพูดและข้อความแจ้งเตือนจะทำงานได้แม่นยำเมื่อเปิดแอปไว้ (หรือย่อหน้าต่างเบราว์เซอร์ทิ้งไว้) — หากปัดปิดแอปทิ้งสนิท มือถือจะหยุดการทำงานของเว็บชั่วคราว (หากต้องการแจ้งเตือนตอนปิดแอปสนิท 100% ต้องต่อ Firebase Cloud Messaging / เซิร์ฟเวอร์ Push หรือแปลงเป็นแอปเนทีฟ APK/iOS)
+                {isNativeApp() ? (
+                  <>
+                    <strong>โหมดแอป Android (APK):</strong> แจ้งเตือนจะถูกตั้งปลุกไว้กับระบบ Android โดยตรง เด้งแจ้งเตือนได้แม่นยำ<strong>แม้ปิดแอปสนิทหรือล็อกหน้าจอ</strong> (เสียงพูดภาษาไทยจะทำงานอัตโนมัติขณะเปิดแอปหรือกดทดสอบ)
+                  </>
+                ) : (
+                  <>
+                    <strong>หมายเหตุสำหรับเว็บแอป (PWA):</strong> เสียงพูดและข้อความแจ้งเตือนจะทำงานได้แม่นยำเมื่อเปิดแอปไว้ (หรือย่อหน้าต่างเบราว์เซอร์ทิ้งไว้) — หากปัดปิดแอปทิ้งสนิท มือถือจะหยุดการทำงานของเว็บชั่วคราว (หากต้องการแจ้งเตือนตอนปิดแอปสนิท 100% สามารถติดตั้งเวอร์ชัน Android APK ที่ห่อด้วย Capacitor ได้)
+                  </>
+                )}
               </p>
             </div>
           </motion.div>

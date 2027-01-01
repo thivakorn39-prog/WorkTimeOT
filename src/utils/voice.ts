@@ -1,3 +1,6 @@
+import { Capacitor } from '@capacitor/core';
+import { TextToSpeech } from '@capacitor-community/text-to-speech';
+
 export interface VoicePrefs {
   enabled: boolean;
   /** Empty string = auto-pick best Thai voice */
@@ -43,7 +46,9 @@ export function saveVoicePrefs(prefs: VoicePrefs): void {
 }
 
 export function isSpeechSupported(): boolean {
-  return typeof window !== 'undefined' && 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
+  if (typeof window === 'undefined') return false;
+  if (Capacitor.isNativePlatform()) return true;
+  return 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
 }
 
 /** Return sorted voices with Thai voices first */
@@ -88,6 +93,10 @@ export function buildOtSavedSpeech(params: {
 }
 
 export function stopSpeaking(): void {
+  if (Capacitor.isNativePlatform()) {
+    void TextToSpeech.stop().catch(() => {});
+    return;
+  }
   if (!isSpeechSupported()) return;
   try {
     window.speechSynthesis.cancel();
@@ -98,6 +107,19 @@ export function stopSpeaking(): void {
 
 export function speakThai(text: string, prefs: VoicePrefs): boolean {
   if (!isSpeechSupported()) return false;
+
+  // Use native Android/iOS TTS plugin inside Capacitor APK
+  if (Capacitor.isNativePlatform()) {
+    void TextToSpeech.speak({
+      text,
+      lang: 'th-TH',
+      rate: Math.min(1.4, Math.max(0.6, prefs.rate || 1.0)),
+      pitch: Math.min(1.5, Math.max(0.5, prefs.pitch || 1.0)),
+      volume: Math.min(1.0, Math.max(0.1, prefs.volume || 1.0)),
+    }).catch(() => {});
+    return true;
+  }
+
   try {
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);

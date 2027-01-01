@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">WorkTime OT</string>
+    <string name="title_activity_main">WorkTime OT</string>
+    <string name="package_name">com.worktimeot.app</string>
+    <string name="custom_url_scheme">com.worktimeot.app</string>
+</resources>
