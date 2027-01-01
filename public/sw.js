@@ -1,4 +1,4 @@
-const CACHE_NAME = 'worktime-ot-v3';
+const CACHE_NAME = 'worktime-ot-v4';
 const APP_SHELL = [
   '/manifest.webmanifest',
   '/icons/favicon-32x32.png',
@@ -88,6 +88,28 @@ self.addEventListener('fetch', (event) => {
         })
         .catch(() => cached);
       return cached || networkFetch;
+    })
+  );
+});
+
+// Handle clicks on scheduled OT reminder notifications
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || '/?tab=record';
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if ('focus' in client) {
+          client.focus();
+          if ('navigate' in client) {
+            return client.navigate(targetUrl).catch(() => client);
+          }
+          return client;
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
     })
   );
 });

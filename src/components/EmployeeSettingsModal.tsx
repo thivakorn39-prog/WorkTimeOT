@@ -1,5 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  BellOff,
+  BellRing,
   CheckCircle2,
   Download,
   Fingerprint,
@@ -19,6 +21,7 @@ import type { Employee } from '../types/ot';
 import { formatPhoneDisplay } from '../utils/auth';
 import { maskEmailHint } from '../services/otpService';
 import type { QuickLockConfig } from '../utils/quickLock';
+import type { ReminderPrefs } from '../utils/reminders';
 import type { VoicePrefs } from '../utils/voice';
 
 interface EmployeeSettingsModalProps {
@@ -29,6 +32,8 @@ interface EmployeeSettingsModalProps {
   onSetTheme: (theme: 'light' | 'dark') => void;
   voicePrefs: VoicePrefs;
   onOpenVoiceSettings: () => void;
+  reminderPrefs: ReminderPrefs;
+  onOpenReminders: () => void;
   onOpenWidgetGuide: () => void;
   quickLockConfig: QuickLockConfig | null;
   onOpenQuickLock: () => void;
@@ -47,6 +52,8 @@ export function EmployeeSettingsModal({
   onSetTheme,
   voicePrefs,
   onOpenVoiceSettings,
+  reminderPrefs,
+  onOpenReminders,
   onOpenWidgetGuide,
   quickLockConfig,
   onOpenQuickLock,
@@ -56,6 +63,9 @@ export function EmployeeSettingsModal({
   onLogout,
   entryCount,
 }: EmployeeSettingsModalProps) {
+  const activeReminderCount = reminderPrefs.enabled
+    ? reminderPrefs.items.filter((i) => i.enabled).length
+    : 0;
   return (
     <AnimatePresence>
       {open && (
@@ -190,6 +200,39 @@ export function EmployeeSettingsModal({
                           ? 'เปิดใช้งาน PIN 6 หลัก + สแกนนิ้ว/ใบหน้าแล้ว'
                           : 'เปิดใช้งาน PIN 6 หลักแล้ว (ยังไม่ได้เปิดสแกน)'
                         : 'ยังไม่ได้ตั้งค่า — แตะเพื่อตั้งค่า'}
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenReminders();
+                  }}
+                  className="flex w-full items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-left transition hover:border-blue-300 hover:bg-blue-50/50 active:scale-[0.99] dark:border-slate-700/80 dark:bg-slate-900/60 dark:hover:border-sky-500/50"
+                >
+                  <span
+                    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                      activeReminderCount > 0
+                        ? 'bg-blue-100 text-blue-700 dark:bg-sky-500/20 dark:text-sky-300'
+                        : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                    }`}
+                  >
+                    {activeReminderCount > 0 ? (
+                      <BellRing className="h-5 w-5" />
+                    ) : (
+                      <BellOff className="h-5 w-5" />
+                    )}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-bold text-slate-900 dark:text-white">
+                      การแจ้งเตือนลงเวลา
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {activeReminderCount > 0
+                        ? `เปิดอยู่ ${activeReminderCount} ช่วงเวลา · แจ้งเตือนหน้าจอ + เสียงพูด`
+                        : 'ปิดใช้งานอยู่ — แตะเพื่อตั้งเวลาเตือน'}
                     </div>
                   </div>
                 </button>

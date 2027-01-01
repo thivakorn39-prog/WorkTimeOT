@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  BellRing,
   Calendar as CalendarIcon,
   CheckCircle2,
   Clock3,
@@ -90,8 +91,16 @@ import { SplashScreen } from './components/SplashScreen';
 import { PinSetupScreen } from './components/PinSetupScreen';
 import { AdminDashboard } from './components/AdminDashboard';
 import { VoiceSettingsModal } from './components/VoiceSettingsModal';
+import { ReminderSettingsModal } from './components/ReminderSettingsModal';
 import { QuickWidgetCard, type QuickWidgetAction } from './components/QuickWidgetCard';
 import { WidgetGuideModal } from './components/WidgetGuideModal';
+import {
+  DEFAULT_REMINDER_MESSAGE,
+  fireReminderAlert,
+  getDueReminders,
+  loadReminderPrefs,
+  type ReminderPrefs,
+} from './utils/reminders';
 import {
   buildOtSavedSpeech,
   loadVoicePrefs,
@@ -160,6 +169,14 @@ export default function App() {
   const quickActionFiredRef = useRef(false);
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
   const [voicePrefs, setVoicePrefs] = useState<VoicePrefs>(() => loadVoicePrefs());
+  const [reminderModalOpen, setReminderModalOpen] = useState(false);
+  const [reminderPrefs, setReminderPrefs] = useState<ReminderPrefs>(() =>
+    loadReminderPrefs(loadSessionPhone())
+  );
+  const [activeReminderBanner, setActiveReminderBanner] = useState<{
+    title: string;
+    message: string;
+  } | null>(null);
   const [showSplash, setShowSplash] = useState(true);
   const [showPinSetup, setShowPinSetup] = useState(false);
   const [deviceRegisteredPhone, setDeviceRegisteredPhone] = useState<string | null>(() =>
@@ -319,6 +336,51 @@ export default function App() {
     }
     setQuickLockConfig(loadQuickLockConfig(sessionPhone));
   }, [sessionPhone]);
+
+  // Sync per-employee reminder preferences when session changes
+  useEffect(() => {
+    setReminderPrefs(loadReminderPrefs(sessionPhone));
+  }, [sessionPhone]);
+
+  // Periodic scheduler for multi-time OT logging reminders (device notification + Thai voice)
+  useEffect(() => {
+    if (isAdminSession || !currentEmployee || !reminderPrefs.enabled) return;
+
+    const myPhone = normalizePhone(currentEmployee.phone);
+    const checkReminders = () => {
+      const now = new Date();
+      const due = getDueReminders(reminderPrefs, now);
+      if (due.length === 0) return;
+
+      if (reminderPrefs.skipIfLoggedToday) {
+        const todayISO = getTodayISO();
+        const hasToday = entries.some(
+          (e) =>
+            e.date === todayISO &&
+            e.employeePhone &&
+            normalizePhone(e.employeePhone) === myPhone
+        );
+        if (hasToday) return;
+      }
+
+      const first = due[0];
+      const title = first.label.trim() || 'แจ้งเตือนลงเวลา OT';
+      const message = reminderPrefs.message.trim() || DEFAULT_REMINDER_MESSAGE;
+
+      setActiveReminderBanner({ title, message });
+      void fireReminderAlert({
+        title,
+        message,
+        speakEnabled: reminderPrefs.speakEnabled,
+        voicePrefs,
+        tag: first.id,
+      });
+    };
+
+    checkReminders();
+    const timer = window.setInterval(checkReminders, 15_000);
+    return () => window.clearInterval(timer);
+  }, [isAdminSession, currentEmployee, reminderPrefs, entries, voicePrefs]);
 
   // Open employee settings for employees, admin settings for logged-in admins
   const handleOpenSettings = () => {
@@ -1495,6 +1557,54 @@ export default function App() {
 
           {/* Main Content */}
           <main className="mx-auto max-w-7xl space-y-5 px-4 pt-5 sm:px-6 sm:pt-6">
+            {/* Active OT Reminder Banner */}
+            <AnimatePresence>
+              {activeReminderBanner && (
+                <motion.div
+                  initial={{ opacity: 0, y: -12, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -10, scale: 0.98 }}
+                  transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-blue-200 bg-gradient-to-r from-blue-600 to-sky-500 px-4 py-3 text-white shadow-lg shadow-blue-600/25 dark:border-sky-400/30"
+                >
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/20">
+                      <BellRing className="h-4.5 w-4.5" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold">{activeReminderBanner.title}</div>
+                      <div className="text-xs font-medium text-white/95">
+                        {activeReminderBanner.message}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveReminderBanner(null);
+                        setSelectedDate(getTodayISO());
+                        setMonthISO(getCurrentMonthISO());
+                        setMobileTab('record');
+                        setHighlightKey((k) => k + 1);
+                      }}
+                      className="rounded-xl bg-white px-3 py-1.5 text-xs font-extrabold text-blue-700 shadow-sm transition hover:bg-blue-50 active:scale-95"
+                    >
+                      บันทึก OT เลย
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveReminderBanner(null)}
+                      className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/20 text-white transition hover:bg-white/30"
+                      aria-label="ปิดการแจ้งเตือน"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
             {/* Firebase warning banner if error */}
             <AnimatePresence>
               {firebaseError && (
@@ -1948,6 +2058,8 @@ export default function App() {
           }}
           voicePrefs={voicePrefs}
           onOpenVoiceSettings={() => setVoiceModalOpen(true)}
+          reminderPrefs={reminderPrefs}
+          onOpenReminders={() => setReminderModalOpen(true)}
           onOpenWidgetGuide={() => setWidgetGuideOpen(true)}
           quickLockConfig={quickLockConfig}
           onOpenQuickLock={() => setQuickLockOpen(true)}
@@ -1992,6 +2104,17 @@ export default function App() {
         onChange={setVoicePrefs}
         sampleName={inspectedEmployee?.name ?? currentEmployee?.name ?? 'สมชาย'}
         sampleWage={settings.hourlyWage}
+      />
+
+      {/* OT Reminder Settings Modal */}
+      <ReminderSettingsModal
+        open={reminderModalOpen}
+        onClose={() => setReminderModalOpen(false)}
+        prefs={reminderPrefs}
+        onChange={setReminderPrefs}
+        voicePrefs={voicePrefs}
+        employeePhone={currentEmployee?.phone ?? null}
+        onNotifyToast={(msg, tone) => showToast(msg, tone)}
       />
 
       {/* Home Screen Widget / Shortcut Guide Modal */}
