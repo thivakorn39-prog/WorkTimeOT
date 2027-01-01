@@ -10,6 +10,7 @@ import {
   Mail,
   Moon,
   Phone,
+  RefreshCw,
   ShieldCheck,
   Smartphone,
   Sun,
@@ -22,6 +23,8 @@ import { formatPhoneDisplay } from '../utils/auth';
 import { maskEmailHint } from '../services/otpService';
 import type { QuickLockConfig } from '../utils/quickLock';
 import type { ReminderPrefs } from '../utils/reminders';
+import { getInstalledAndroidVersion } from '../utils/appUpdate';
+import { isNativeApp } from '../utils/nativeReminders';
 import type { VoicePrefs } from '../utils/voice';
 
 interface EmployeeSettingsModalProps {
@@ -38,6 +41,8 @@ interface EmployeeSettingsModalProps {
   quickLockConfig: QuickLockConfig | null;
   onOpenQuickLock: () => void;
   onExportMyCSV: () => void;
+  onCheckAppUpdate?: () => void;
+  checkingUpdate?: boolean;
   isInstalled: boolean;
   onTriggerInstall: () => void;
   onLogout: () => void;
@@ -58,6 +63,8 @@ export function EmployeeSettingsModal({
   quickLockConfig,
   onOpenQuickLock,
   onExportMyCSV,
+  onCheckAppUpdate,
+  checkingUpdate = false,
   isInstalled,
   onTriggerInstall,
   onLogout,
@@ -66,6 +73,7 @@ export function EmployeeSettingsModal({
   const activeReminderCount = reminderPrefs.enabled
     ? reminderPrefs.items.filter((i) => i.enabled).length
     : 0;
+  const nativeVersion = isNativeApp() ? getInstalledAndroidVersion() : null;
   return (
     <AnimatePresence>
       {open && (
@@ -315,7 +323,28 @@ export function EmployeeSettingsModal({
                   </div>
                 </button>
 
-                {!isInstalled && (
+                {nativeVersion && onCheckAppUpdate && (
+                  <button
+                    type="button"
+                    disabled={checkingUpdate}
+                    onClick={onCheckAppUpdate}
+                    className="flex w-full items-center gap-3 rounded-2xl border border-blue-200/80 bg-blue-50/50 p-3.5 text-left transition hover:border-blue-300 hover:bg-blue-100/60 active:scale-[0.99] disabled:opacity-60 dark:border-sky-500/30 dark:bg-sky-950/30 dark:hover:border-sky-400/50"
+                  >
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white">
+                      <RefreshCw className={`h-5 w-5 ${checkingUpdate ? 'animate-spin' : ''}`} />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-bold text-blue-900 dark:text-sky-100">
+                        {checkingUpdate ? 'กำลังตรวจเช็กอัปเดต...' : 'ตรวจเช็กอัปเดตแอป'}
+                      </div>
+                      <div className="text-[11px] text-blue-700/80 dark:text-sky-300/80">
+                        เวอร์ชันปัจจุบัน v{nativeVersion.versionName} · แจ้งเตือนก่อนดาวน์โหลด
+                      </div>
+                    </div>
+                  </button>
+                )}
+
+                {!isInstalled && !nativeVersion && (
                   <button
                     type="button"
                     onClick={() => {

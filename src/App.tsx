@@ -96,6 +96,8 @@ import { VoiceSettingsModal } from './components/VoiceSettingsModal';
 import { ReminderSettingsModal } from './components/ReminderSettingsModal';
 import { QuickWidgetCard, type QuickWidgetAction } from './components/QuickWidgetCard';
 import { WidgetGuideModal } from './components/WidgetGuideModal';
+import { AppUpdateModal } from './components/AppUpdateModal';
+import { checkForAppUpdate, type AppUpdateInfo } from './utils/appUpdate';
 import {
   DEFAULT_REMINDER_MESSAGE,
   fireReminderAlert,
@@ -190,6 +192,9 @@ export default function App() {
   const [reminderPrefs, setReminderPrefs] = useState<ReminderPrefs>(() =>
     loadReminderPrefs(loadSessionPhone())
   );
+  const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const autoCheckedUpdateRef = useRef(false);
   const [activeReminderBanner, setActiveReminderBanner] = useState<{
     title: string;
     message: string;
@@ -393,6 +398,38 @@ export default function App() {
     if (!isNativeApp()) return;
     void syncPlatformReminders(reminderPrefs, !isAdminSession && Boolean(currentEmployee));
   }, [reminderPrefs, isAdminSession, currentEmployee]);
+
+  // Gently check for a newer Android APK once on startup (never downloads without user confirmation)
+  useEffect(() => {
+    if (!isNativeApp() || showSplash || autoCheckedUpdateRef.current) return;
+    autoCheckedUpdateRef.current = true;
+    const t = window.setTimeout(() => {
+      void checkForAppUpdate()
+        .then((info) => {
+          if (info.hasUpdate) setUpdateInfo(info);
+        })
+        .catch(() => {});
+    }, 3500);
+    return () => window.clearTimeout(t);
+  }, [showSplash]);
+
+  const handleCheckAppUpdate = useCallback(async () => {
+    if (checkingUpdate) return;
+    setCheckingUpdate(true);
+    try {
+      const info = await checkForAppUpdate();
+      if (info.hasUpdate) {
+        setEmployeeSettingsOpen(false);
+        setUpdateInfo(info);
+      } else {
+        showToast(`คุณใช้งานเวอร์ชันล่าสุดแล้ว (v${info.currentVersionName})`, 'ok');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'ตรวจสอบอัปเดตไม่สำเร็จ', 'err');
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }, [checkingUpdate, showToast]);
 
   // Periodic scheduler for web/PWA OT logging reminders (APK uses native OS AlarmManager above)
   useEffect(() => {
@@ -2204,6 +2241,8 @@ export default function App() {
           quickLockConfig={quickLockConfig}
           onOpenQuickLock={() => setQuickLockOpen(true)}
           onExportMyCSV={() => handleExportCSV('current')}
+          onCheckAppUpdate={handleCheckAppUpdate}
+          checkingUpdate={checkingUpdate}
           isInstalled={isInstalled}
           onTriggerInstall={handleTriggerInstall}
           onLogout={handleLogout}
@@ -2262,6 +2301,9 @@ export default function App() {
         open={widgetGuideOpen}
         onClose={() => setWidgetGuideOpen(false)}
       />
+
+      {/* Android APK Update Confirmation Modal */}
+      <AppUpdateModal info={updateInfo} onClose={() => setUpdateInfo(null)} />
 
       {/* PWA Install Guide Modal */}
       <InstallGuideModal

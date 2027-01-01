@@ -1,0 +1,6 @@
+{
+  "versionName": "1.5",
+  "versionCode": 6,
+  "downloadUrl": "https://github.com/thivakorn39-prog/WorkTimeOT/releases/latest/download/app-release.apk",
+  "notes": "เพิ่มปุ่มตรวจเช็กอัปเดตเวอร์ชันในแอป, วิดเจ็ตหน้าจอโฮม, สแกนลายนิ้วมือ/ใบหน้า Native และปรับความลื่นบน Android"
+}

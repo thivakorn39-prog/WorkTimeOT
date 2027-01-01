@@ -1,7 +1,10 @@
 package com.worktimeot.app;
 
 import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
@@ -18,6 +21,44 @@ public class MainActivity extends BridgeActivity {
             String action = pendingQuickAction;
             pendingQuickAction = null;
             return action == null ? "" : action;
+        }
+
+        @JavascriptInterface
+        public String getAppVersionName() {
+            try {
+                PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+                return info.versionName == null ? "" : info.versionName;
+            } catch (PackageManager.NameNotFoundException e) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
+        public int getAppVersionCode() {
+            try {
+                PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    return (int) info.getLongVersionCode();
+                }
+                return info.versionCode;
+            } catch (PackageManager.NameNotFoundException e) {
+                return 0;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean openDownloadUrl(String url) {
+            if (url == null || !url.startsWith("https://")) {
+                return false;
+            }
+            try {
+                Intent viewIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                viewIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(viewIntent);
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
         }
     }
 
