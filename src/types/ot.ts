@@ -11,6 +11,10 @@ export interface Employee {
   email?: string;
   /** True once verified via Email OTP */
   emailVerified?: boolean;
+  /** Synced salted SHA-256 hash of 6-digit PIN for OTP-free login on a new device */
+  pinHash?: string;
+  /** Epoch ms when the synced PIN hash was last updated */
+  pinUpdatedAt?: number;
   createdAt: number;
   updatedAt: number;
 }

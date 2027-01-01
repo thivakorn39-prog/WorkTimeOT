@@ -4,6 +4,7 @@ import {
   addDoc,
   updateDoc,
   deleteDoc,
+  deleteField,
   writeBatch,
   onSnapshot,
   setDoc,
@@ -364,6 +365,14 @@ export function subscribeFirestoreEmployees(
           phone,
           email: typeof data.email === 'string' && data.email.trim() ? data.email.trim().toLowerCase() : undefined,
           emailVerified: Boolean(data.emailVerified),
+          pinHash:
+            typeof data.pinHash === 'string' && /^[a-f0-9]{64}$/i.test(data.pinHash)
+              ? data.pinHash.toLowerCase()
+              : undefined,
+          pinUpdatedAt:
+            typeof data.pinUpdatedAt === 'number' && Number.isFinite(data.pinUpdatedAt)
+              ? data.pinUpdatedAt
+              : undefined,
           createdAt: Number(data.createdAt ?? Date.now()),
           updatedAt: Number(data.updatedAt ?? Date.now()),
         };
@@ -379,7 +388,7 @@ export async function firestoreUpsertEmployee(
   name: string,
   phone: string,
   existingCreatedAt?: number,
-  options?: { email?: string; emailVerified?: boolean }
+  options?: { email?: string; emailVerified?: boolean; pinHash?: string; pinUpdatedAt?: number }
 ): Promise<Employee> {
   const cleanPhone = normalizePhone(phone);
   const cleanName = name.trim().slice(0, 80);
@@ -395,15 +404,51 @@ export async function firestoreUpsertEmployee(
     payload.email = cleanEmail;
     payload.emailVerified = Boolean(options?.emailVerified);
   }
+  const cleanPinHash =
+    options?.pinHash && /^[a-f0-9]{64}$/i.test(options.pinHash)
+      ? options.pinHash.toLowerCase()
+      : undefined;
+  if (cleanPinHash) {
+    payload.pinHash = cleanPinHash;
+    payload.pinUpdatedAt = Math.max(0, options?.pinUpdatedAt ?? now);
+  }
   await setDoc(doc(db, EMPLOYEES_COLLECTION, cleanPhone), payload);
   return {
     id: cleanPhone,
     name: cleanName,
     phone: cleanPhone,
     ...(cleanEmail ? { email: cleanEmail, emailVerified: Boolean(options?.emailVerified) } : {}),
+    ...(cleanPinHash ? { pinHash: cleanPinHash, pinUpdatedAt: Number(payload.pinUpdatedAt) } : {}),
     createdAt: Number(payload.createdAt),
     updatedAt: Number(payload.updatedAt),
   };
+}
+
+export async function firestoreUpdateEmployeePin(
+  db: Firestore,
+  phone: string,
+  pinHash: string
+): Promise<void> {
+  if (!/^[a-f0-9]{64}$/i.test(pinHash)) return;
+  const cleanPhone = normalizePhone(phone);
+  const now = Date.now();
+  await updateDoc(doc(db, EMPLOYEES_COLLECTION, cleanPhone), {
+    pinHash: pinHash.toLowerCase(),
+    pinUpdatedAt: now,
+    updatedAt: now,
+  });
+}
+
+export async function firestoreClearEmployeePin(
+  db: Firestore,
+  phone: string
+): Promise<void> {
+  const cleanPhone = normalizePhone(phone);
+  await updateDoc(doc(db, EMPLOYEES_COLLECTION, cleanPhone), {
+    pinHash: deleteField(),
+    pinUpdatedAt: deleteField(),
+    updatedAt: Date.now(),
+  });
 }
 
 export async function firestoreDeleteEmployee(db: Firestore, phone: string): Promise<void> {

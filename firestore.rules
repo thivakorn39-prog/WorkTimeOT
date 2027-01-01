@@ -39,6 +39,8 @@ rules_version = '2';
 //   - phone: string (required, matches ^[0-9]{9,12}$ and equals document ID, immutable on update)
 //   - email: string (optional, valid email format, <= 120 chars)
 //   - emailVerified: bool (optional)
+//   - pinHash: string (optional, 64-char hex SHA-256)
+//   - pinUpdatedAt: number (optional, epoch ms in [0, 4102444800000])
 //   - createdAt: number (required, epoch ms in [0, 4102444800000], immutable on update)
 //   - updatedAt: number (required, epoch ms in [0, 4102444800000], >= createdAt)
 //
@@ -160,6 +162,8 @@ service cloud.firestore {
         'phone',
         'email',
         'emailVerified',
+        'pinHash',
+        'pinUpdatedAt',
         'createdAt',
         'updatedAt'
       ];
@@ -173,6 +177,8 @@ service cloud.firestore {
         data.phone == docPhone &&
         (!('email' in data) || isValidEmail(data.email)) &&
         (!('emailVerified' in data) || data.emailVerified is bool) &&
+        (!('pinHash' in data) || isValidSha256Hex(data.pinHash)) &&
+        (!('pinUpdatedAt' in data) || isValidEpochMs(data.pinUpdatedAt)) &&
         isValidEpochMs(data.createdAt) &&
         isValidEpochMs(data.updatedAt) &&
         data.updatedAt >= data.createdAt;

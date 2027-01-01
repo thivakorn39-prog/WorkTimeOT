@@ -42,11 +42,13 @@ import {
   clearAllDeviceAuthData,
   clearSessionPhone,
   firestoreAddEntries,
+  firestoreClearEmployeePin,
   firestoreDeleteEmployee,
   firestoreDeleteEntriesByIds,
   firestoreDeleteEntry,
   firestoreRestoreEntry,
   firestoreSaveSettings,
+  firestoreUpdateEmployeePin,
   firestoreUpdateEntry,
   firestoreUpsertEmployee,
   getDeviceRegisteredPhone,
@@ -472,6 +474,38 @@ export default function App() {
     }
   };
 
+  const handleLoginWithPin = (emp: Employee, cfg: QuickLockConfig) => {
+    const cleanPhone = normalizePhone(emp.phone);
+    markDeviceRegistered(cleanPhone);
+    setDeviceRegisteredPhone(cleanPhone);
+    saveSessionPhone(cleanPhone);
+    setSessionPhone(cleanPhone);
+    setQuickLockConfig(cfg);
+    setShowPinSetup(false);
+    setIsAppLocked(false);
+    showToast(`ยินดีต้อนรับ ${emp.name} (เข้าสู่ระบบด้วย PIN เดิมสำเร็จ!)`, 'ok');
+  };
+
+  const syncEmployeePinToCloud = async (phone: string, pinHash: string) => {
+    const cleanPhone = normalizePhone(phone);
+    const now = Date.now();
+    if (syncMode === 'firebase' && dbRef.current) {
+      try {
+        await firestoreUpdateEmployeePin(dbRef.current, cleanPhone, pinHash);
+      } catch {
+        // Fails gracefully if firestore.rules hasn't been published yet; local PIN still works
+        return;
+      }
+    }
+    setEmployees((prev) => {
+      const next = prev.map((e) =>
+        normalizePhone(e.phone) === cleanPhone ? { ...e, pinHash, pinUpdatedAt: now, updatedAt: now } : e
+      );
+      if (syncMode === 'local') saveLocalEmployees(next);
+      return next;
+    });
+  };
+
   const handleSelfRegister = async (name: string, phone: string, email: string) => {
     const cleanPhone = normalizePhone(phone);
     const cleanName = name.trim();
@@ -526,7 +560,12 @@ export default function App() {
         emp.name,
         cleanPhone,
         emp.createdAt,
-        { email: cleanEmail, emailVerified: true }
+        {
+          email: cleanEmail,
+          emailVerified: true,
+          pinHash: emp.pinHash,
+          pinUpdatedAt: emp.pinUpdatedAt,
+        }
       );
     } else {
       updated = {
@@ -606,9 +645,14 @@ export default function App() {
         name,
         cleanNew,
         cleanOld === cleanNew ? existing?.createdAt : undefined,
-        existing?.email
-          ? { email: existing.email, emailVerified: existing.emailVerified }
-          : undefined
+        {
+          ...(existing?.email
+            ? { email: existing.email, emailVerified: existing.emailVerified }
+            : {}),
+          ...(existing?.pinHash
+            ? { pinHash: existing.pinHash, pinUpdatedAt: existing.pinUpdatedAt }
+            : {}),
+        }
       );
       if (cleanOld !== cleanNew) {
         await firestoreDeleteEmployee(dbRef.current, cleanOld);
@@ -955,7 +999,9 @@ export default function App() {
   const handleClearEmployeeEmail = async (emp: Employee) => {
     const cleanPhone = normalizePhone(emp.phone);
     if (syncMode === 'firebase' && dbRef.current) {
-      await firestoreUpsertEmployee(dbRef.current, emp.name, cleanPhone, emp.createdAt);
+      await firestoreUpsertEmployee(dbRef.current, emp.name, cleanPhone, emp.createdAt, {
+        ...(emp.pinHash ? { pinHash: emp.pinHash, pinUpdatedAt: emp.pinUpdatedAt } : {}),
+      });
     }
     setEmployees((prev) => {
       const next = prev.map((e) => {
@@ -972,12 +1018,27 @@ export default function App() {
   };
 
   const handleResetEmployeePin = (phone: string, name: string) => {
-    deleteQuickLockConfig(phone);
-    if (currentEmployee && normalizePhone(currentEmployee.phone) === normalizePhone(phone)) {
+    const cleanPhone = normalizePhone(phone);
+    deleteQuickLockConfig(cleanPhone);
+    if (syncMode === 'firebase' && dbRef.current) {
+      void firestoreClearEmployeePin(dbRef.current, cleanPhone).catch(() => {});
+    }
+    setEmployees((prev) => {
+      const next = prev.map((e) => {
+        if (normalizePhone(e.phone) !== cleanPhone) return e;
+        const copy = { ...e, updatedAt: Date.now() };
+        delete copy.pinHash;
+        delete copy.pinUpdatedAt;
+        return copy;
+      });
+      if (syncMode === 'local') saveLocalEmployees(next);
+      return next;
+    });
+    if (currentEmployee && normalizePhone(currentEmployee.phone) === cleanPhone) {
       setQuickLockConfig(null);
       setIsAppLocked(false);
     }
-    showToast(`ล้าง PIN และสแกนนิ้ว/ใบหน้าของ "${name}" บนเครื่องนี้แล้ว`, 'ok');
+    showToast(`ล้าง PIN และสแกนนิ้ว/ใบหน้าของ "${name}" แล้ว`, 'ok');
   };
 
   const handleDeleteEmployeeEntries = async (emp: Employee) => {
@@ -1450,6 +1511,7 @@ export default function App() {
           deviceRegisteredPhone={deviceRegisteredPhone}
           firebaseError={firebaseError}
           onLogin={handleLogin}
+          onLoginWithPin={handleLoginWithPin}
           onRegister={handleSelfRegister}
           onBindEmailAndLogin={handleBindEmailAndLogin}
           onRecoverSuccess={handleRecoverSuccess}
@@ -1464,6 +1526,7 @@ export default function App() {
             setQuickLockConfig(cfg);
             setShowPinSetup(false);
             setIsAppLocked(false);
+            void syncEmployeePinToCloud(currentEmployee.phone, cfg.pinHash);
             showToast(
               cfg.biometricEnabled
                 ? 'ตั้งค่า PIN และสแกนลายนิ้วมือ / ใบหน้าเรียบร้อยแล้ว!'
@@ -2079,7 +2142,14 @@ export default function App() {
           currentConfig={quickLockConfig}
           onConfigChange={(next) => {
             setQuickLockConfig(next);
-            if (!next) setIsAppLocked(false);
+            if (!next) {
+              setIsAppLocked(false);
+              if (syncMode === 'firebase' && dbRef.current) {
+                void firestoreClearEmployeePin(dbRef.current, currentEmployee.phone).catch(() => {});
+              }
+            } else {
+              void syncEmployeePinToCloud(currentEmployee.phone, next.pinHash);
+            }
           }}
           onLockNow={() => setIsAppLocked(true)}
         />

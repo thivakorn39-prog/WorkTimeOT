@@ -30,7 +30,12 @@ import {
   type OtpPurpose,
   type SendOtpResult,
 } from '../services/otpService';
-import { loadQuickLockConfig } from '../utils/quickLock';
+import {
+  loadQuickLockConfig,
+  saveQuickLockConfig,
+  verifyPin,
+  type QuickLockConfig,
+} from '../utils/quickLock';
 import { OtpVerifyModal } from './OtpVerifyModal';
 
 interface LoginScreenProps {
@@ -41,6 +46,7 @@ interface LoginScreenProps {
   deviceRegisteredPhone: string | null;
   firebaseError?: string | null;
   onLogin: (employee: Employee) => void;
+  onLoginWithPin: (employee: Employee, config: QuickLockConfig) => void;
   onRegister: (name: string, phone: string, email: string) => Promise<void>;
   onBindEmailAndLogin: (employee: Employee, email: string) => Promise<void>;
   onRecoverSuccess: (employee: Employee) => void;
@@ -68,6 +74,7 @@ export function LoginScreen({
   deviceRegisteredPhone,
   firebaseError,
   onLogin,
+  onLoginWithPin,
   onRegister,
   onBindEmailAndLogin,
   onRecoverSuccess,
@@ -84,6 +91,8 @@ export function LoginScreen({
   );
   const [emailInput, setEmailInput] = useState('');
   const [recoverInput, setRecoverInput] = useState('');
+  const [pinEmployee, setPinEmployee] = useState<Employee | null>(null);
+  const [pinLoginInput, setPinLoginInput] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
   const [showAdminPwd, setShowAdminPwd] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -103,6 +112,8 @@ export function LoginScreen({
     setMode(next);
     setError(null);
     setHintBanner(null);
+    setPinEmployee(null);
+    setPinLoginInput('');
     if (next === 'admin') {
       setAdminPassword('');
       setShowAdminPwd(false);
@@ -159,15 +170,26 @@ export function LoginScreen({
       return;
     }
 
-    // Security check after logout:
-    // 1) If this device has a 6-digit PIN configured, hand off to App to lock behind AppLockScreen.
+    // Security check after logout / new device:
+    // 1) If this device already has a local 6-digit PIN configured, hand off to AppLockScreen.
     const existingPin = loadQuickLockConfig(normalized);
     if (existingPin) {
       onLogin(found);
       return;
     }
 
-    // 2) No local PIN on this device, but account has a bound email -> require Email OTP before login!
+    // 2) New device with NO local PIN, BUT account has a synced PIN hash in Firestore:
+    //    Let user enter their existing 6-digit PIN directly WITHOUT sending an Email OTP!
+    if (found.pinHash) {
+      setPinEmployee(found);
+      setPinLoginInput('');
+      setHintBanner(
+        `พบข้อมูลคุณ ${found.name} — กรอกรหัส PIN 6 หลักที่เคยตั้งไว้ได้เลย (ไม่ต้องใช้ OTP)`
+      );
+      return;
+    }
+
+    // 3) No local PIN and no synced PIN yet, but account has a bound email -> require Email OTP before login
     if (found.email) {
       setBusy(true);
       try {
@@ -201,6 +223,38 @@ export function LoginScreen({
       'เพื่อความปลอดภัย บัญชีนี้ยังไม่ได้ตั้ง PIN หรือผูกอีเมล — กรุณาสลับไปแท็บ “สมัครสมาชิก” เพื่อผูกอีเมลยืนยัน OTP หรือติดต่อแอดมิน'
     );
     setShakeKey((k) => k + 1);
+  };
+
+  const handleSyncedPinSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pinEmployee || !pinEmployee.pinHash) return;
+    setError(null);
+    const digits = pinLoginInput.replace(/\D/g, '');
+    if (digits.length !== 6) {
+      setError('กรุณากรอกรหัส PIN 6 หลักให้ครบ');
+      setShakeKey((k) => k + 1);
+      return;
+    }
+    setBusy(true);
+    try {
+      const ok = await verifyPin(digits, pinEmployee.phone, pinEmployee.pinHash);
+      if (!ok) {
+        setError('รหัส PIN 6 หลักไม่ถูกต้อง กรุณาลองใหม่ หรือกดลืม PIN เพื่อรับ OTP ทางอีเมล');
+        setPinLoginInput('');
+        setShakeKey((k) => k + 1);
+        return;
+      }
+      const nextCfg: QuickLockConfig = {
+        phone: normalizePhone(pinEmployee.phone),
+        pinHash: pinEmployee.pinHash,
+        biometricEnabled: false,
+        updatedAt: Date.now(),
+      };
+      saveQuickLockConfig(nextCfg);
+      onLoginWithPin(pinEmployee, nextCfg);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleRegisterSubmit = async (e: React.FormEvent) => {
@@ -603,7 +657,85 @@ export function LoginScreen({
         )}
 
         {/* LOGIN */}
-        {mode === 'login' && (
+        {mode === 'login' && pinEmployee ? (
+          <form onSubmit={handleSyncedPinSubmit} className="mt-5 space-y-4">
+            <div className="rounded-2xl border border-emerald-200/80 bg-emerald-50/70 px-3.5 py-2.5 text-center text-xs font-semibold text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-950/30 dark:text-emerald-200">
+              เข้าสู่ระบบเครื่องใหม่ของคุณ <strong>{pinEmployee.name}</strong> ด้วยรหัส PIN เดิม (ไม่ต้องส่ง OTP)
+            </div>
+
+            <div>
+              <label
+                htmlFor="login-synced-pin"
+                className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-200"
+              >
+                <Lock className="h-3.5 w-3.5 text-blue-600 dark:text-sky-400" />
+                รหัส PIN 6 หลักที่เคยตั้งไว้
+              </label>
+              <input
+                id="login-synced-pin"
+                type="password"
+                inputMode="numeric"
+                maxLength={6}
+                autoFocus
+                placeholder="••••••"
+                value={pinLoginInput}
+                onChange={(e) => {
+                  const v = e.target.value.replace(/\D/g, '').slice(0, 6);
+                  setPinLoginInput(v);
+                  if (error) setError(null);
+                }}
+                className="font-num w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3.5 text-center text-2xl font-extrabold tracking-[0.55em] text-slate-900 outline-none transition placeholder:tracking-[0.35em] placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-600/15 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:border-sky-400 dark:focus:bg-slate-900"
+              />
+            </div>
+
+            {error && (
+              <motion.div
+                initial={{ opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-center text-xs font-semibold text-rose-700 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-300"
+              >
+                {error}
+              </motion.div>
+            )}
+
+            <motion.button
+              type="submit"
+              disabled={busy || pinLoginInput.length !== 6}
+              whileTap={{ scale: 0.98 }}
+              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-500 py-3.5 text-sm font-bold text-white shadow-lg shadow-emerald-600/25 transition hover:from-emerald-700 hover:to-teal-600 disabled:opacity-60"
+            >
+              <Lock className="h-4.5 w-4.5" />
+              {busy ? 'กำลังตรวจสอบ...' : 'ยืนยัน PIN เพื่อเข้าสู่ระบบ'}
+              <ArrowRight className="h-4 w-4" />
+            </motion.button>
+
+            <div className="flex flex-col gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setRecoverInput(pinEmployee.phone);
+                  switchMode('recover');
+                }}
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl py-1.5 text-xs font-bold text-blue-600 transition hover:bg-blue-50 dark:text-sky-400 dark:hover:bg-sky-500/10"
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                จำ PIN ไม่ได้? ยืนยัน OTP ทางอีเมลแทน
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPinEmployee(null);
+                  setPinLoginInput('');
+                  setError(null);
+                  setHintBanner(null);
+                }}
+                className="w-full rounded-xl py-1.5 text-xs font-bold text-slate-500 transition hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+              >
+                ← เปลี่ยนเบอร์โทรศัพท์
+              </button>
+            </div>
+          </form>
+        ) : mode === 'login' && (
           <form onSubmit={handleLoginSubmit} className="mt-5 space-y-4">
             <div>
               <label
