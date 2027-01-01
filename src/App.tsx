@@ -171,9 +171,19 @@ export default function App() {
   const pendingQuickActionRef = useRef<QuickWidgetAction | null>((() => {
     const q = new URLSearchParams(window.location.search).get('quick');
     if (q === 'slot1' || q === 'slot2' || q === 'holiday') return q;
+    try {
+      const bridge = (window as Window & { WorkTimeWidget?: { consumePendingAction?: () => string } }).WorkTimeWidget;
+      const nativeAction = bridge?.consumePendingAction?.();
+      if (nativeAction === 'slot1' || nativeAction === 'slot2' || nativeAction === 'holiday') {
+        return nativeAction;
+      }
+    } catch {
+      // ignore bridge errors
+    }
     return null;
   })());
   const quickActionFiredRef = useRef(false);
+  const [quickActionTick, setQuickActionTick] = useState(0);
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
   const [voicePrefs, setVoicePrefs] = useState<VoicePrefs>(() => loadVoicePrefs());
   const [reminderModalOpen, setReminderModalOpen] = useState(false);
@@ -1236,7 +1246,26 @@ export default function App() {
     setSelectedDate(today);
   };
 
-  // Auto-run home-screen shortcut / iOS Shortcut URL (?quick=slot1|slot2|holiday) once ready
+  // Listen for live Android Home Screen Widget taps while the app is already running
+  useEffect(() => {
+    const onNativeQuickAction = (evt: Event) => {
+      const detail = (evt as CustomEvent<string>).detail;
+      if (detail === 'slot1' || detail === 'slot2' || detail === 'holiday') {
+        try {
+          (window as Window & { WorkTimeWidget?: { consumePendingAction?: () => string } }).WorkTimeWidget?.consumePendingAction?.();
+        } catch {
+          // ignore
+        }
+        pendingQuickActionRef.current = detail;
+        quickActionFiredRef.current = false;
+        setQuickActionTick((t) => t + 1);
+      }
+    };
+    window.addEventListener('worktime-quick-action', onNativeQuickAction);
+    return () => window.removeEventListener('worktime-quick-action', onNativeQuickAction);
+  }, []);
+
+  // Auto-run home-screen widget / shortcut URL (?quick=slot1|slot2|holiday) once ready
   useEffect(() => {
     const action = pendingQuickActionRef.current;
     if (!action || quickActionFiredRef.current) return;
@@ -1254,7 +1283,7 @@ export default function App() {
       showToast(err instanceof Error ? err.message : 'บันทึกด่วนไม่สำเร็จ', 'err');
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [employeesLoaded, currentEmployee, isAppLocked, showPinSetup, showSplash]);
+  }, [employeesLoaded, currentEmployee, isAppLocked, showPinSetup, showSplash, quickActionTick]);
 
   // Existing entries for selected date (used by form overlap checks)
   const existingEntriesForSelectedDate = useMemo(

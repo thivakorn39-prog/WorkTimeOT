@@ -4,4 +4,11 @@
     <string name="title_activity_main">WorkTime OT</string>
     <string name="package_name">com.worktimeot.app</string>
     <string name="custom_url_scheme">com.worktimeot.app</string>
+    <string name="widget_description">บันทึกโอทีด่วน 12:00–12:30, 17:30–20:00 และ OT วันหยุด 2 ช่วง</string>
+    <string name="shortcut_slot1_short">ช่วงแรก</string>
+    <string name="shortcut_slot1_long">บันทึกช่วงแรก 12:00–12:30</string>
+    <string name="shortcut_slot2_short">ช่วงที่ 2</string>
+    <string name="shortcut_slot2_long">บันทึกช่วงที่ 2 17:30–20:00</string>
+    <string name="shortcut_holiday_short">OT วันหยุด</string>
+    <string name="shortcut_holiday_long">บันทึก OT วันหยุด (2 ช่วง)</string>
 </resources>

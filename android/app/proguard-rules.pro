@@ -5,3 +5,7 @@
 -keep class ee.forgr.biometric.** { *; }
 -keep class com.getcapacitor.community.tts.** { *; }
 -keep class androidx.biometric.** { *; }
+-keep class com.worktimeot.app.MainActivity$WidgetBridge { *; }
+-keepclassmembers class com.worktimeot.app.MainActivity$WidgetBridge {
+    @android.webkit.JavascriptInterface <methods>;
+}

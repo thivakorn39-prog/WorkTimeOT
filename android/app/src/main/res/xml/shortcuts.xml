@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="quick_slot1"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher_round"
+        android:shortcutShortLabel="@string/shortcut_slot1_short"
+        android:shortcutLongLabel="@string/shortcut_slot1_long">
+        <intent
+            android:action="com.worktimeot.app.QUICK_ACTION"
+            android:targetPackage="com.worktimeot.app"
+            android:targetClass="com.worktimeot.app.MainActivity">
+            <extra android:name="quick_action" android:value="slot1" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="quick_slot2"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher_round"
+        android:shortcutShortLabel="@string/shortcut_slot2_short"
+        android:shortcutLongLabel="@string/shortcut_slot2_long">
+        <intent
+            android:action="com.worktimeot.app.QUICK_ACTION"
+            android:targetPackage="com.worktimeot.app"
+            android:targetClass="com.worktimeot.app.MainActivity">
+            <extra android:name="quick_action" android:value="slot2" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="quick_holiday"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher_round"
+        android:shortcutShortLabel="@string/shortcut_holiday_short"
+        android:shortcutLongLabel="@string/shortcut_holiday_long">
+        <intent
+            android:action="com.worktimeot.app.QUICK_ACTION"
+            android:targetPackage="com.worktimeot.app"
+            android:targetClass="com.worktimeot.app.MainActivity">
+            <extra android:name="quick_action" android:value="holiday" />
+        </intent>
+    </shortcut>
+</shortcuts>
