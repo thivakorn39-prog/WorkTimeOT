@@ -6,22 +6,15 @@ import {
   Clock3,
   Cloud,
   CloudOff,
-  Download,
   FileBarChart2,
-  Fingerprint,
   List,
   LogOut,
-  Moon,
   PlusCircle,
   Search,
   Settings,
   ShieldAlert,
-  ShieldCheck,
-  Sun,
   Undo2,
   Users,
-  Volume2,
-  VolumeX,
   X,
 } from 'lucide-react';
 import type { Firestore } from 'firebase/firestore';
@@ -763,13 +756,6 @@ export default function App() {
     showToast('บันทึกการตั้งค่าเรียบร้อยแล้ว', 'ok');
   };
 
-  const handleToggleTheme = () => {
-    const nextTheme = settings.theme === 'dark' ? 'light' : 'dark';
-    const next = { ...settings, theme: nextTheme } as AppSettings;
-    setSettings(next);
-    saveLocalSettings(next);
-  };
-
   const handleConnectFirebase = async (cfg: FirebaseConfigInput) => {
     saveFirebaseConfigToStorage(cfg);
     await resetFirebaseClient();
@@ -1468,84 +1454,6 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Install PWA button */}
-                {!isInstalled && (
-                  <button
-                    type="button"
-                    onClick={handleTriggerInstall}
-                    className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-2.5 py-1.5 text-xs font-bold text-white shadow-sm shadow-blue-600/25 transition hover:bg-blue-700 active:scale-95 sm:px-3"
-                    title="ติดตั้งแอปลงอุปกรณ์"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    <span className="hidden md:inline">ติดตั้งแอป</span>
-                  </button>
-                )}
-
-                {/* Voice Feedback Settings Button */}
-                <button
-                  type="button"
-                  onClick={() => setVoiceModalOpen(true)}
-                  aria-label="ตั้งค่าเสียงพูดเมื่อบันทึก OT"
-                  title={
-                    voicePrefs.enabled
-                      ? 'เสียงพูดเมื่อบันทึก OT: เปิดอยู่ (คลิกเพื่อตั้งค่า)'
-                      : 'เสียงพูดเมื่อบันทึก OT: ปิดอยู่ (คลิกเพื่อเปิด)'
-                  }
-                  className={`flex h-9 w-9 items-center justify-center rounded-xl border transition active:scale-90 ${
-                    voicePrefs.enabled
-                      ? 'border-emerald-200 bg-emerald-50 text-emerald-600 hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300'
-                      : 'border-slate-200/80 bg-white text-slate-400 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-900 dark:text-slate-500 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  {voicePrefs.enabled ? (
-                    <Volume2 className="h-4.5 w-4.5" />
-                  ) : (
-                    <VolumeX className="h-4.5 w-4.5" />
-                  )}
-                </button>
-
-                {/* Theme toggle */}
-                <button
-                  type="button"
-                  onClick={handleToggleTheme}
-                  aria-label="สลับโหมดสว่างหรือมืด"
-                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200/80 bg-white text-slate-600 transition hover:bg-slate-50 active:scale-90 dark:border-slate-700/80 dark:bg-slate-900 dark:text-amber-300 dark:hover:bg-slate-800"
-                >
-                  <motion.span
-                    key={settings.theme}
-                    initial={{ rotate: -45, opacity: 0 }}
-                    animate={{ rotate: 0, opacity: 1 }}
-                    transition={{ duration: 0.2 }}
-                  >
-                    {settings.theme === 'dark' ? (
-                      <Sun className="h-4.5 w-4.5" />
-                    ) : (
-                      <Moon className="h-4.5 w-4.5" />
-                    )}
-                  </motion.span>
-                </button>
-
-                {/* Quick Lock (PIN / Fingerprint / Face ID) button — shown for employees */}
-                {!isAdminSession && currentEmployee && (
-                  <button
-                    type="button"
-                    onClick={() => setQuickLockOpen(true)}
-                    aria-label="ตั้งค่า PIN และลายนิ้วมือ/ใบหน้า"
-                    title="ล็อกด่วน (PIN 6 หลัก / ลายนิ้วมือ / สแกนใบหน้า)"
-                    className={`flex h-9 w-9 items-center justify-center rounded-xl border transition active:scale-90 ${
-                      quickLockConfig
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-600 hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300'
-                        : 'border-slate-200/80 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    {quickLockConfig?.biometricEnabled ? (
-                      <Fingerprint className="h-4.5 w-4.5" />
-                    ) : (
-                      <ShieldCheck className="h-4.5 w-4.5" />
-                    )}
-                  </button>
-                )}
-
                 {/* Admin Badge shortcut when logged in as Admin */}
                 {isAdminSession && (
                   <button
@@ -1569,16 +1477,18 @@ export default function App() {
                   <Settings className="h-4.5 w-4.5" />
                 </button>
 
-                {/* Logout button */}
-                <button
-                  type="button"
-                  onClick={isAdminSession ? handleAdminLogout : handleLogout}
-                  aria-label="ออกจากระบบ"
-                  title={isAdminSession ? 'ออกจากโหมดแอดมิน' : 'ออกจากระบบ / เปลี่ยนผู้ใช้'}
-                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200/80 bg-white text-rose-500 transition hover:bg-rose-50 active:scale-90 dark:border-slate-700/80 dark:bg-slate-900 dark:text-rose-400 dark:hover:bg-rose-950/30"
-                >
-                  <LogOut className="h-4 w-4" />
-                </button>
+                {/* Logout button (Admin only — employees log out inside Settings menu) */}
+                {isAdminSession && (
+                  <button
+                    type="button"
+                    onClick={handleAdminLogout}
+                    aria-label="ออกจากระบบแอดมิน"
+                    title="ออกจากโหมดแอดมิน"
+                    className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200/80 bg-white text-rose-500 transition hover:bg-rose-50 active:scale-90 dark:border-slate-700/80 dark:bg-slate-900 dark:text-rose-400 dark:hover:bg-rose-950/30"
+                  >
+                    <LogOut className="h-4 w-4" />
+                  </button>
+                )}
               </div>
             </div>
           </header>
