@@ -97,6 +97,8 @@ import { SplashScreen } from './components/SplashScreen';
 import { PinSetupScreen } from './components/PinSetupScreen';
 import { AdminDashboard } from './components/AdminDashboard';
 import { VoiceSettingsModal } from './components/VoiceSettingsModal';
+import { QuickWidgetCard, type QuickWidgetAction } from './components/QuickWidgetCard';
+import { WidgetGuideModal } from './components/WidgetGuideModal';
 import {
   buildOtSavedSpeech,
   loadVoicePrefs,
@@ -156,7 +158,14 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [employeeSettingsOpen, setEmployeeSettingsOpen] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
+  const [widgetGuideOpen, setWidgetGuideOpen] = useState(false);
   const [quickLockOpen, setQuickLockOpen] = useState(false);
+  const pendingQuickActionRef = useRef<QuickWidgetAction | null>((() => {
+    const q = new URLSearchParams(window.location.search).get('quick');
+    if (q === 'slot1' || q === 'slot2' || q === 'holiday') return q;
+    return null;
+  })());
+  const quickActionFiredRef = useRef(false);
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
   const [voicePrefs, setVoicePrefs] = useState<VoicePrefs>(() => loadVoicePrefs());
   const [showSplash, setShowSplash] = useState(true);
@@ -991,6 +1000,122 @@ export default function App() {
     return Array.from(map.entries()).sort((a, b) => b[0].localeCompare(a[0]));
   }, [filteredMonthEntries]);
 
+  const handleQuickLog = async (action: QuickWidgetAction, fromShortcut = false) => {
+    const today = getTodayISO();
+    const owner = inspectedEmployee ?? currentEmployee;
+    const ownerPhone = owner?.phone ? normalizePhone(owner.phone) : null;
+    const todayList = entries.filter(
+      (e) =>
+        e.date === today &&
+        (!ownerPhone || (e.employeePhone && normalizePhone(e.employeePhone) === ownerPhone))
+    );
+
+    if (action === 'slot1') {
+      const exists = todayList.some((e) => e.startTime === '12:00' && e.endTime === '12:30');
+      if (
+        exists &&
+        !window.confirm('วันนี้มีบันทึกช่วงแรก 12:00–12:30 อยู่แล้ว ต้องการบันทึกซ้ำหรือไม่?')
+      ) {
+        return;
+      }
+      await handleSaveSlots([
+        {
+          date: today,
+          startTime: '12:00',
+          endTime: '12:30',
+          overnight: false,
+          otRate: 1.5,
+          hours: 0.5,
+          manualHours: false,
+          note: fromShortcut ? 'โอทีช่วงแรก (วิดเจ็ตหน้าจอ)' : 'โอทีช่วงแรก (บันทึกด่วน)',
+        },
+      ]);
+      setSelectedDate(today);
+      return;
+    }
+
+    if (action === 'slot2') {
+      const exists = todayList.some((e) => e.startTime === '17:30' && e.endTime === '20:00');
+      if (
+        exists &&
+        !window.confirm('วันนี้มีบันทึกช่วงที่ 2 17:30–20:00 อยู่แล้ว ต้องการบันทึกซ้ำหรือไม่?')
+      ) {
+        return;
+      }
+      await handleSaveSlots([
+        {
+          date: today,
+          startTime: '17:30',
+          endTime: '20:00',
+          overnight: false,
+          otRate: 1.5,
+          hours: 2.5,
+          manualHours: false,
+          note: fromShortcut ? 'โอทีช่วงที่ 2 (วิดเจ็ตหน้าจอ)' : 'โอทีช่วงที่ 2 (บันทึกด่วน)',
+        },
+      ]);
+      setSelectedDate(today);
+      return;
+    }
+
+    // Holiday: automatically log 2 slots (1x 8h + 3x 3h)
+    const existsHoliday =
+      todayList.some((e) => e.otRate === 1 && e.hours >= 8) &&
+      todayList.some((e) => e.otRate === 3 && e.hours > 0);
+    if (
+      existsHoliday &&
+      !window.confirm('วันนี้มีบันทึก OT วันหยุดอยู่แล้ว ต้องการบันทึก 2 ช่วงซ้ำหรือไม่?')
+    ) {
+      return;
+    }
+    await handleSaveSlots([
+      {
+        date: today,
+        startTime: '08:00',
+        endTime: '17:00',
+        overnight: false,
+        otRate: 1,
+        hours: 8,
+        manualHours: true,
+        note: fromShortcut
+          ? 'วันหยุด (8 ชม.แรก) · วิดเจ็ตหน้าจอ'
+          : 'วันหยุด (8 ชม.แรก) · 08:00–12:30, 12:00–20:00',
+      },
+      {
+        date: today,
+        startTime: '17:00',
+        endTime: '20:00',
+        overnight: false,
+        otRate: 3,
+        hours: 3,
+        manualHours: false,
+        note: fromShortcut ? 'วันหยุด (เกิน 8 ชม.) · วิดเจ็ตหน้าจอ' : 'วันหยุด (เกิน 8 ชม.)',
+      },
+    ]);
+    setSelectedDate(today);
+  };
+
+  // Auto-run home-screen shortcut / iOS Shortcut URL (?quick=slot1|slot2|holiday) once ready
+  useEffect(() => {
+    const action = pendingQuickActionRef.current;
+    if (!action || quickActionFiredRef.current) return;
+    if (!employeesLoaded || !currentEmployee || isAppLocked || showPinSetup || showSplash) return;
+
+    quickActionFiredRef.current = true;
+    pendingQuickActionRef.current = null;
+
+    // Clean query string immediately so refreshing never double-logs
+    const cleanUrl = new URL(window.location.href);
+    cleanUrl.searchParams.delete('quick');
+    window.history.replaceState({}, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
+
+    handleQuickLog(action, true).catch((err) => {
+      showToast(err instanceof Error ? err.message : 'บันทึกด่วนไม่สำเร็จ', 'err');
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [employeesLoaded, currentEmployee, isAppLocked, showPinSetup, showSplash]);
+
+  // Existing entries for selected date (used by form overlap checks)
   const existingEntriesForSelectedDate = useMemo(
     () => userEntries.filter((e) => e.date === selectedDate),
     [userEntries, selectedDate]
@@ -1608,6 +1733,15 @@ export default function App() {
                   }}
                 />
 
+                {/* One-Tap Quick Widget Card (12:00-12:30, 17:30-20:00, Holiday 2-slot) */}
+                {(!isAdminSession || inspectedEmployee) && (
+                  <QuickWidgetCard
+                    todayEntries={userEntries.filter((e) => e.date === getTodayISO())}
+                    onQuickLog={(action) => handleQuickLog(action, false)}
+                    onOpenGuide={() => setWidgetGuideOpen(true)}
+                  />
+                )}
+
             {/* Desktop 2-Column Workspace */}
             <div className="hidden gap-6 lg:grid lg:grid-cols-12 lg:items-start">
               <div className="sticky top-24 lg:col-span-5 xl:col-span-4">
@@ -1913,6 +2047,7 @@ export default function App() {
           }}
           voicePrefs={voicePrefs}
           onOpenVoiceSettings={() => setVoiceModalOpen(true)}
+          onOpenWidgetGuide={() => setWidgetGuideOpen(true)}
           quickLockConfig={quickLockConfig}
           onOpenQuickLock={() => setQuickLockOpen(true)}
           onExportMyCSV={() => handleExportCSV('current')}
@@ -1956,6 +2091,12 @@ export default function App() {
         onChange={setVoicePrefs}
         sampleName={inspectedEmployee?.name ?? currentEmployee?.name ?? 'สมชาย'}
         sampleWage={settings.hourlyWage}
+      />
+
+      {/* Home Screen Widget / Shortcut Guide Modal */}
+      <WidgetGuideModal
+        open={widgetGuideOpen}
+        onClose={() => setWidgetGuideOpen(false)}
       />
 
       {/* PWA Install Guide Modal */}

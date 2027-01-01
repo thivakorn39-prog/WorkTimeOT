@@ -33,17 +33,31 @@
   ],
   "shortcuts": [
     {
-      "name": "บันทึกโอทีวันนี้",
-      "short_name": "บันทึก OT",
-      "description": "เปิดหน้าบันทึกเวลาทำงานล่วงเวลาทันที",
-      "url": "/?tab=record",
+      "name": "บันทึกช่วงแรก 12:00–12:30",
+      "short_name": "12:00–12:30",
+      "description": "บันทึกโอทีช่วงแรก 0.5 ชม. (1.5×) ทันทีในแตะเดียว",
+      "url": "/?quick=slot1",
       "icons": [{ "src": "/icons/icon-192x192.png", "sizes": "192x192" }]
     },
     {
-      "name": "ดูปฏิทินโอที",
-      "short_name": "ปฏิทิน",
-      "description": "ดูสรุปโอทีรายเดือนแบบปฏิทิน",
-      "url": "/?tab=calendar",
+      "name": "บันทึกช่วงที่ 2 17:30–20:00",
+      "short_name": "17:30–20:00",
+      "description": "บันทึกโอทีช่วงที่ 2 จำนวน 2.5 ชม. (1.5×) ทันทีในแตะเดียว",
+      "url": "/?quick=slot2",
+      "icons": [{ "src": "/icons/icon-192x192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "บันทึก OT วันหยุด (8+3 ชม.)",
+      "short_name": "OT วันหยุด",
+      "description": "บันทึก OT วันหยุด 2 ช่วงอัตโนมัติ (1× 8 ชม. + 3× 3 ชม.)",
+      "url": "/?quick=holiday",
+      "icons": [{ "src": "/icons/icon-192x192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "ดูรายงานโอที (21–20)",
+      "short_name": "รายงาน",
+      "description": "ดูสรุปชั่วโมงและยอดเงินตามรอบวันที่",
+      "url": "/?tab=report",
       "icons": [{ "src": "/icons/icon-192x192.png", "sizes": "192x192" }]
     }
   ]

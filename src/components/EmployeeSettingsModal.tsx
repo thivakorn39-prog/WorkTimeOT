@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Download,
   Fingerprint,
+  LayoutGrid,
   LogOut,
   Mail,
   Moon,
@@ -28,6 +29,7 @@ interface EmployeeSettingsModalProps {
   onSetTheme: (theme: 'light' | 'dark') => void;
   voicePrefs: VoicePrefs;
   onOpenVoiceSettings: () => void;
+  onOpenWidgetGuide: () => void;
   quickLockConfig: QuickLockConfig | null;
   onOpenQuickLock: () => void;
   onExportMyCSV: () => void;
@@ -45,6 +47,7 @@ export function EmployeeSettingsModal({
   onSetTheme,
   voicePrefs,
   onOpenVoiceSettings,
+  onOpenWidgetGuide,
   quickLockConfig,
   onOpenQuickLock,
   onExportMyCSV,
@@ -220,6 +223,27 @@ export function EmployeeSettingsModal({
                       {voicePrefs.enabled
                         ? 'เปิดใช้งานอยู่ — แตะเพื่อเปลี่ยนเสียง/โทน'
                         : 'ปิดใช้งานอยู่ — แตะเพื่อเปิดใช้'}
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenWidgetGuide();
+                  }}
+                  className="flex w-full items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-left transition hover:border-blue-300 hover:bg-blue-50/50 active:scale-[0.99] dark:border-slate-700/80 dark:bg-slate-900/60 dark:hover:border-sky-500/50"
+                >
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300">
+                    <LayoutGrid className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-bold text-slate-900 dark:text-white">
+                      วิดเจ็ต / ทางลัดหน้าจอโฮม
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      เพิ่มปุ่มบันทึก 12:00–12:30, 17:30–20:00 และ OT วันหยุด
                     </div>
                   </div>
                 </button>

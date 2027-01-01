@@ -1,4 +1,4 @@
-const CACHE_NAME = 'worktime-ot-v2';
+const CACHE_NAME = 'worktime-ot-v3';
 const APP_SHELL = [
   '/manifest.webmanifest',
   '/icons/favicon-32x32.png',
