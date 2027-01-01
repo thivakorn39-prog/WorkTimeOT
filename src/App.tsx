@@ -176,9 +176,12 @@ export default function App() {
     const p = loadSessionPhone();
     return p ? loadQuickLockConfig(p) : null;
   });
-  // Keep session unlocked when the user merely closed/reopened the app without logging out.
-  // PIN/OTP verification is enforced when explicitly logging back in after Logout (or manual Lock).
-  const [isAppLocked, setIsAppLocked] = useState<boolean>(false);
+  // Require PIN/biometric every time the app is closed and reopened if a PIN is configured.
+  // Explicit logout + re-login also enforces PIN or Email OTP.
+  const [isAppLocked, setIsAppLocked] = useState<boolean>(() => {
+    const p = loadSessionPhone();
+    return p ? Boolean(loadQuickLockConfig(p)) : false;
+  });
   const [highlightKey, setHighlightKey] = useState(0);
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimerRef = useRef<number | null>(null);
