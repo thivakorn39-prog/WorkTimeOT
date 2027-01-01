@@ -88,9 +88,9 @@ import { DayGroupCard } from './components/DayGroupCard';
 import { MonthlyCalendar } from './components/MonthlyCalendar';
 import { ReportView } from './components/ReportView';
 import { SettingsModal } from './components/SettingsModal';
+import { EmployeeSettingsModal } from './components/EmployeeSettingsModal';
 import { InstallGuideModal } from './components/InstallGuideModal';
 import { LoginScreen } from './components/LoginScreen';
-import { AdminPinModal } from './components/AdminPinModal';
 import { AppLockScreen } from './components/AppLockScreen';
 import { QuickLockModal } from './components/QuickLockModal';
 import { SplashScreen } from './components/SplashScreen';
@@ -151,11 +151,10 @@ export default function App() {
   const [firebaseError, setFirebaseError] = useState<string | null>(null);
   const dbRef = useRef<Firestore | null>(null);
 
-  const [adminPinOpen, setAdminPinOpen] = useState(false);
-  const [adminPinIntent, setAdminPinIntent] = useState<'login' | 'settings'>('login');
   const [isAdminSession, setIsAdminSession] = useState<boolean>(() => loadAdminSession());
   const [adminScope, setAdminScope] = useState<'overview' | 'all' | string>('overview');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [employeeSettingsOpen, setEmployeeSettingsOpen] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
   const [quickLockOpen, setQuickLockOpen] = useState(false);
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
@@ -337,23 +336,20 @@ export default function App() {
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, [quickLockConfig]);
 
-  // Require admin password unless already authenticated as Admin
-  const requestOpenAdminSettings = () => {
+  // Open employee settings for employees, admin settings for logged-in admins
+  const handleOpenSettings = () => {
     if (isAdminSession) {
       setSettingsOpen(true);
-      return;
+    } else {
+      setEmployeeSettingsOpen(true);
     }
-    setAdminPinIntent('settings');
-    setAdminPinOpen(true);
   };
 
-  const requestAdminLogin = () => {
-    if (isAdminSession) {
-      setAdminScope('overview');
-      return;
-    }
-    setAdminPinIntent('login');
-    setAdminPinOpen(true);
+  const handleAdminLoginSuccess = () => {
+    saveAdminSession();
+    setIsAdminSession(true);
+    setAdminScope('overview');
+    showToast('เข้าสู่ระบบแอดมิน (สิทธิ์เต็ม) แล้ว', 'ok');
   };
 
   const handleAdminLogout = () => {
@@ -1252,7 +1248,7 @@ export default function App() {
           onRegister={handleSelfRegister}
           onBindEmailAndLogin={handleBindEmailAndLogin}
           onRecoverSuccess={handleRecoverSuccess}
-          onOpenAdminSettings={requestAdminLogin}
+          onAdminLoginSuccess={handleAdminLoginSuccess}
           onOpenInstall={handleTriggerInstall}
           isInstalled={isInstalled}
         />
@@ -1323,21 +1319,38 @@ export default function App() {
               </div>
 
               <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-                {/* Sync Status Button (requires admin password) */}
-                <button
-                  type="button"
-                  onClick={requestOpenAdminSettings}
-                  className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold transition hover:opacity-85 active:scale-95 ${syncBadge.cls}`}
-                  title="สถานะ Firebase (คลิกเพื่อเปิดตั้งค่าแอดมิน)"
-                >
-                  <span className={`h-2 w-2 rounded-full ${syncBadge.dot}`} />
-                  <span className="hidden md:inline">{syncBadge.text}</span>
-                  {syncMode === 'firebase' ? (
-                    <Cloud className="h-3.5 w-3.5 md:hidden" />
-                  ) : (
-                    <CloudOff className="h-3.5 w-3.5 md:hidden" />
-                  )}
-                </button>
+                {/* Sync Status indicator (clickable only for Admin) */}
+                {isAdminSession ? (
+                  <button
+                    type="button"
+                    onClick={() => setSettingsOpen(true)}
+                    className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold transition hover:opacity-85 active:scale-95 ${syncBadge.cls}`}
+                    title="สถานะ Firebase (คลิกเพื่อตั้งค่าระบบ)"
+                  >
+                    <span className={`h-2 w-2 rounded-full ${syncBadge.dot}`} />
+                    <span className="hidden md:inline">{syncBadge.text}</span>
+                    {syncMode === 'firebase' ? (
+                      <Cloud className="h-3.5 w-3.5 md:hidden" />
+                    ) : (
+                      <CloudOff className="h-3.5 w-3.5 md:hidden" />
+                    )}
+                  </button>
+                ) : (
+                  <div
+                    className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold ${syncBadge.cls}`}
+                    title={syncBadge.text}
+                  >
+                    <span className={`h-2 w-2 rounded-full ${syncBadge.dot}`} />
+                    <span className="hidden md:inline">
+                      {syncStatus === 'connected' ? 'ออนไลน์' : syncBadge.text}
+                    </span>
+                    {syncMode === 'firebase' ? (
+                      <Cloud className="h-3.5 w-3.5 md:hidden" />
+                    ) : (
+                      <CloudOff className="h-3.5 w-3.5 md:hidden" />
+                    )}
+                  </div>
+                )}
 
                 {/* Install PWA button */}
                 {!isInstalled && (
@@ -1429,12 +1442,12 @@ export default function App() {
                   </button>
                 )}
 
-                {/* Admin Settings button (password protected when not in admin session) */}
+                {/* Settings button (employee settings for users, admin settings for admins) */}
                 <button
                   type="button"
-                  onClick={requestOpenAdminSettings}
-                  aria-label="ตั้งค่าแอดมิน"
-                  title="ตั้งค่า (เฉพาะแอดมิน)"
+                  onClick={handleOpenSettings}
+                  aria-label={isAdminSession ? 'ตั้งค่าระบบ (แอดมิน)' : 'ตั้งค่าของฉัน'}
+                  title={isAdminSession ? 'ตั้งค่าระบบ (แอดมิน)' : 'ตั้งค่าของฉัน'}
                   className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200/80 bg-white text-slate-600 transition hover:bg-slate-50 active:scale-90 dark:border-slate-700/80 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
                   <Settings className="h-4.5 w-4.5" />
@@ -1466,13 +1479,15 @@ export default function App() {
                   className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-200"
                 >
                   <span>{firebaseError}</span>
-                  <button
-                    type="button"
-                    onClick={requestOpenAdminSettings}
-                    className="rounded-lg bg-rose-600 px-3 py-1 font-bold text-white hover:bg-rose-700"
-                  >
-                    ตรวจสอบการตั้งค่า
-                  </button>
+                  {isAdminSession && (
+                    <button
+                      type="button"
+                      onClick={() => setSettingsOpen(true)}
+                      className="rounded-lg bg-rose-600 px-3 py-1 font-bold text-white hover:bg-rose-700"
+                    >
+                      ตรวจสอบการตั้งค่า
+                    </button>
+                  )}
                 </motion.div>
               )}
             </AnimatePresence>
@@ -1483,16 +1498,19 @@ export default function App() {
                 <div className="flex items-start gap-2 leading-relaxed">
                   <CloudOff className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
                   <span>
-                    กำลังใช้งานใน <strong>โหมดทดลอง (Local Storage)</strong> — แก้ไข/ลบข้อมูลตัวอย่างได้ทันที หรือเชื่อมต่อ Firebase เพื่อซิงก์ทุกอุปกรณ์
+                    กำลังใช้งานใน <strong>โหมดทดลอง (Local Storage)</strong> — แก้ไข/ลบข้อมูลตัวอย่างได้ทันที
+                    {isAdminSession ? ' หรือเชื่อมต่อ Firebase เพื่อซิงก์ทุกอุปกรณ์' : ''}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={requestOpenAdminSettings}
-                  className="rounded-xl bg-amber-600 px-3 py-1 text-[11px] font-bold text-white transition hover:bg-amber-700 active:scale-95"
-                >
-                  ตั้งค่า Firebase
-                </button>
+                {isAdminSession && (
+                  <button
+                    type="button"
+                    onClick={() => setSettingsOpen(true)}
+                    className="rounded-xl bg-amber-600 px-3 py-1 text-[11px] font-bold text-white transition hover:bg-amber-700 active:scale-95"
+                  >
+                    ตั้งค่า Firebase
+                  </button>
+                )}
               </div>
             )}
 
@@ -1797,7 +1815,7 @@ export default function App() {
                     type="button"
                     onClick={() => {
                       if (item.id === 'settings') {
-                        requestOpenAdminSettings();
+                        handleOpenSettings();
                       } else {
                         setMobileTab(item.id as MobileTab);
                       }
@@ -1881,53 +1899,54 @@ export default function App() {
         />
       )}
 
-      {/* Admin Password Gate Modal */}
-      <AdminPinModal
-        open={adminPinOpen}
-        storedHash={settings.adminPasswordHash}
-        title={adminPinIntent === 'login' ? 'เข้าสู่ระบบแอดมิน' : 'ยืนยันสิทธิ์แอดมิน'}
-        subtitle={
-          adminPinIntent === 'login'
-            ? 'ใส่รหัสผ่านแอดมินเพื่อดูและจัดการข้อมูลทั้งหมด ล้างรหัสต่างๆ ได้หมด'
-            : 'หน้าการตั้งค่าสำหรับแอดมินเท่านั้น กรุณาใส่รหัสผ่านก่อนเข้าใช้งาน'
-        }
-        confirmLabel={adminPinIntent === 'login' ? 'เข้าสู่ระบบแอดมิน' : 'ยืนยันเข้าหน้าตั้งค่า'}
-        onClose={() => setAdminPinOpen(false)}
-        onUnlocked={() => {
-          setAdminPinOpen(false);
-          saveAdminSession();
-          setIsAdminSession(true);
-          if (adminPinIntent === 'login') {
-            setAdminScope('overview');
-            showToast('เข้าสู่ระบบแอดมิน (สิทธิ์เต็ม) แล้ว', 'ok');
-          } else {
-            setSettingsOpen(true);
-          }
-        }}
-      />
+      {/* Employee Personal Settings Modal (no admin password required) */}
+      {currentEmployee && !isAdminSession && (
+        <EmployeeSettingsModal
+          open={employeeSettingsOpen}
+          onClose={() => setEmployeeSettingsOpen(false)}
+          employee={currentEmployee}
+          theme={settings.theme}
+          onSetTheme={(nextTheme) => {
+            const next = { ...settings, theme: nextTheme } as AppSettings;
+            setSettings(next);
+            saveLocalSettings(next);
+          }}
+          voicePrefs={voicePrefs}
+          onOpenVoiceSettings={() => setVoiceModalOpen(true)}
+          quickLockConfig={quickLockConfig}
+          onOpenQuickLock={() => setQuickLockOpen(true)}
+          onExportMyCSV={() => handleExportCSV('current')}
+          isInstalled={isInstalled}
+          onTriggerInstall={handleTriggerInstall}
+          onLogout={handleLogout}
+          entryCount={monthEntries.length}
+        />
+      )}
 
-      {/* Admin Settings & Employee Management Modal */}
-      <SettingsModal
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        settings={settings}
-        onSaveSettings={handleSaveSettings}
-        employees={employees}
-        allEntries={entries}
-        onAddEmployee={handleAddEmployee}
-        onUpdateEmployee={handleUpdateEmployee}
-        onDeleteEmployee={handleDeleteEmployee}
-        syncMode={syncMode}
-        syncStatus={syncStatus}
-        activeProjectId={activeProjectId}
-        configSource={configSource}
-        onConnectFirebase={handleConnectFirebase}
-        onDisconnectFirebase={handleDisconnectFirebase}
-        onExportCSV={handleExportCSV}
-        onExportJSON={handleExportJSON}
-        onImportEntries={handleImportEntries}
-        onClearLocalData={handleClearLocalData}
-      />
+      {/* Admin Settings & Employee Management Modal (Admin session only) */}
+      {isAdminSession && (
+        <SettingsModal
+          open={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          settings={settings}
+          onSaveSettings={handleSaveSettings}
+          employees={employees}
+          allEntries={entries}
+          onAddEmployee={handleAddEmployee}
+          onUpdateEmployee={handleUpdateEmployee}
+          onDeleteEmployee={handleDeleteEmployee}
+          syncMode={syncMode}
+          syncStatus={syncStatus}
+          activeProjectId={activeProjectId}
+          configSource={configSource}
+          onConnectFirebase={handleConnectFirebase}
+          onDisconnectFirebase={handleDisconnectFirebase}
+          onExportCSV={handleExportCSV}
+          onExportJSON={handleExportJSON}
+          onImportEntries={handleImportEntries}
+          onClearLocalData={handleClearLocalData}
+        />
+      )}
 
       {/* Voice Settings Modal */}
       <VoiceSettingsModal

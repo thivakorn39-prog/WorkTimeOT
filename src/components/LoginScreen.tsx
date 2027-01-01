@@ -3,17 +3,24 @@ import { motion } from 'framer-motion';
 import {
   ArrowRight,
   Download,
+  Eye,
+  EyeOff,
   KeyRound,
+  Lock,
   Mail,
   Phone,
-  Settings,
-  ShieldCheck,
+  ShieldAlert,
   User,
   UserCheck,
   UserPlus,
 } from 'lucide-react';
 import type { AppSettings, Employee, SyncMode } from '../types/ot';
-import { formatPhoneDisplay, isValidPhone, normalizePhone } from '../utils/auth';
+import {
+  formatPhoneDisplay,
+  isValidPhone,
+  normalizePhone,
+  verifyAdminPassword,
+} from '../utils/auth';
 import {
   isValidEmail,
   maskEmailHint,
@@ -36,12 +43,12 @@ interface LoginScreenProps {
   onRegister: (name: string, phone: string, email: string) => Promise<void>;
   onBindEmailAndLogin: (employee: Employee, email: string) => Promise<void>;
   onRecoverSuccess: (employee: Employee) => void;
-  onOpenAdminSettings: () => void;
+  onAdminLoginSuccess: () => void;
   onOpenInstall?: () => void;
   isInstalled: boolean;
 }
 
-type AuthMode = 'register' | 'login' | 'recover';
+type AuthMode = 'register' | 'login' | 'admin' | 'recover';
 
 interface PendingOtpState {
   email: string;
@@ -63,7 +70,7 @@ export function LoginScreen({
   onRegister,
   onBindEmailAndLogin,
   onRecoverSuccess,
-  onOpenAdminSettings,
+  onAdminLoginSuccess,
   onOpenInstall,
   isInstalled,
 }: LoginScreenProps) {
@@ -76,6 +83,8 @@ export function LoginScreen({
   );
   const [emailInput, setEmailInput] = useState('');
   const [recoverInput, setRecoverInput] = useState('');
+  const [adminPassword, setAdminPassword] = useState('');
+  const [showAdminPwd, setShowAdminPwd] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hintBanner, setHintBanner] = useState<string | null>(null);
@@ -93,6 +102,36 @@ export function LoginScreen({
     setMode(next);
     setError(null);
     setHintBanner(null);
+    if (next === 'admin') {
+      setAdminPassword('');
+      setShowAdminPwd(false);
+    }
+  };
+
+  const handleAdminLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setHintBanner(null);
+
+    if (!adminPassword) {
+      setError('กรุณากรอกรหัสผ่านแอดมิน');
+      setShakeKey((k) => k + 1);
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const ok = await verifyAdminPassword(adminPassword, settings.adminPasswordHash);
+      if (!ok) {
+        setError('รหัสผ่านแอดมินไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง');
+        setAdminPassword('');
+        setShakeKey((k) => k + 1);
+        return;
+      }
+      onAdminLoginSuccess();
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleLoginSubmit = (e: React.FormEvent) => {
@@ -329,8 +368,8 @@ export function LoginScreen({
       />
 
       {/* Top right quick buttons */}
-      <div className="absolute right-4 top-4 z-20 flex items-center gap-2 sm:right-6 sm:top-6">
-        {!isInstalled && onOpenInstall && (
+      {!isInstalled && onOpenInstall && (
+        <div className="absolute right-4 top-4 z-20 flex items-center gap-2 sm:right-6 sm:top-6">
           <button
             type="button"
             onClick={onOpenInstall}
@@ -339,16 +378,8 @@ export function LoginScreen({
             <Download className="h-3.5 w-3.5" />
             <span>ติดตั้งแอป</span>
           </button>
-        )}
-        <button
-          type="button"
-          onClick={onOpenAdminSettings}
-          className="flex items-center gap-1.5 rounded-xl bg-white/15 px-3 py-2 text-xs font-bold text-white backdrop-blur-md transition hover:bg-white/25 active:scale-95"
-        >
-          <Settings className="h-3.5 w-3.5" />
-          <span>แอดมิน</span>
-        </button>
-      </div>
+        </div>
+      )}
 
       {/* Main Card */}
       <motion.div
@@ -377,19 +408,22 @@ export function LoginScreen({
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
             {mode === 'register'
               ? 'สมัครสมาชิกพร้อมยืนยันตัวตนด้วย OTP ทางอีเมล'
+              : mode === 'admin'
+              ? 'เข้าสู่ระบบผู้ดูแลระบบ (แอดมิน) เพื่อจัดการข้อมูลทั้งหมด'
               : mode === 'recover'
               ? 'กู้คืนบัญชี / ตั้งรหัส PIN ใหม่ด้วย OTP ทางอีเมล'
               : 'กรอกหมายเลขโทรศัพท์ของคุณเพื่อเข้าสู่ระบบ'}
           </p>
         </div>
 
-        {/* Mode Switcher */}
+        {/* Mode Switcher: เข้าสู่ระบบ | สมัครสมาชิก | แอดมิน */}
         {mode !== 'recover' && (
-          <div className="mt-5 grid grid-cols-2 gap-1.5 rounded-2xl border border-slate-200 bg-slate-100/90 p-1 dark:border-slate-700/80 dark:bg-slate-900/90">
+          <div className="mt-5 grid grid-cols-3 gap-1 rounded-2xl border border-slate-200 bg-slate-100/90 p-1 dark:border-slate-700/80 dark:bg-slate-900/90">
             {(
               [
-                { id: 'register' as const, label: 'สมัครสมาชิก', icon: UserPlus },
                 { id: 'login' as const, label: 'เข้าสู่ระบบ', icon: UserCheck },
+                { id: 'register' as const, label: 'สมัครสมาชิก', icon: UserPlus },
+                { id: 'admin' as const, label: 'แอดมิน', icon: ShieldAlert },
               ] as const
             ).map((item) => {
               const Icon = item.icon;
@@ -399,7 +433,7 @@ export function LoginScreen({
                   key={item.id}
                   type="button"
                   onClick={() => switchMode(item.id)}
-                  className={`relative z-0 flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold transition-colors ${
+                  className={`relative z-0 flex items-center justify-center gap-1 rounded-xl py-2.5 text-[11px] font-bold transition-colors sm:text-xs ${
                     active
                       ? 'text-white'
                       : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
@@ -409,7 +443,11 @@ export function LoginScreen({
                     <motion.span
                       layoutId="auth-mode-pill"
                       transition={{ type: 'spring', stiffness: 460, damping: 32 }}
-                      className="absolute inset-0 -z-10 rounded-xl bg-gradient-to-r from-blue-600 to-sky-500 shadow-md shadow-blue-600/25"
+                      className={`absolute inset-0 -z-10 rounded-xl shadow-md ${
+                        item.id === 'admin'
+                          ? 'bg-gradient-to-r from-violet-600 to-indigo-600 shadow-violet-600/25'
+                          : 'bg-gradient-to-r from-blue-600 to-sky-500 shadow-blue-600/25'
+                      }`}
                     />
                   )}
                   <Icon className="h-3.5 w-3.5" />
@@ -583,6 +621,74 @@ export function LoginScreen({
           </form>
         )}
 
+        {/* ADMIN LOGIN */}
+        {mode === 'admin' && (
+          <form onSubmit={handleAdminLoginSubmit} className="mt-5 space-y-4">
+            <div className="rounded-2xl border border-violet-200/80 bg-violet-50/70 px-3.5 py-2.5 text-center text-[11px] font-medium text-violet-800 dark:border-violet-500/30 dark:bg-violet-950/30 dark:text-violet-200">
+              สำหรับผู้ดูแลระบบเท่านั้น — หลังเข้าสู่ระบบจะดู/จัดการข้อมูลพนักงานทุกคนและตั้งค่าระบบได้ทั้งหมด
+            </div>
+
+            <div>
+              <label
+                htmlFor="admin-login-password"
+                className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-200"
+              >
+                <Lock className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />
+                รหัสผ่านแอดมิน
+              </label>
+              <div className="relative">
+                <input
+                  id="admin-login-password"
+                  type={showAdminPwd ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  autoFocus
+                  placeholder="กรอกรหัสผ่านแอดมิน"
+                  value={adminPassword}
+                  onChange={(e) => {
+                    setAdminPassword(e.target.value);
+                    if (error) setError(null);
+                  }}
+                  className="font-num w-full rounded-2xl border border-slate-200 bg-slate-50 py-3.5 pl-4 pr-11 text-center text-lg font-extrabold tracking-widest text-slate-900 outline-none transition placeholder:font-medium placeholder:tracking-normal placeholder:text-slate-400 focus:border-violet-600 focus:bg-white focus:ring-4 focus:ring-violet-600/15 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:border-violet-400 dark:focus:bg-slate-900"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowAdminPwd((v) => !v)}
+                  aria-label={showAdminPwd ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน'}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                >
+                  {showAdminPwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+              {!settings.adminPasswordHash && (
+                <p className="mt-1.5 text-center text-[11px] text-slate-400">
+                  รหัสผ่านเริ่มต้นครั้งแรก: <strong className="font-num text-slate-600 dark:text-slate-300">1234</strong> (เปลี่ยนได้หลังเข้าสู่ระบบ)
+                </p>
+              )}
+            </div>
+
+            {error && (
+              <motion.div
+                initial={{ opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-center text-xs font-semibold text-rose-700 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-300"
+              >
+                {error}
+              </motion.div>
+            )}
+
+            <motion.button
+              type="submit"
+              disabled={busy}
+              whileTap={{ scale: 0.98 }}
+              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-violet-600 to-indigo-600 py-3.5 text-sm font-bold text-white shadow-lg shadow-violet-600/30 transition hover:from-violet-700 hover:to-indigo-700 disabled:opacity-60"
+            >
+              <ShieldAlert className="h-4.5 w-4.5" />
+              {busy ? 'กำลังตรวจสอบ...' : 'เข้าสู่ระบบแอดมิน'}
+              <ArrowRight className="h-4 w-4" />
+            </motion.button>
+          </form>
+        )}
+
         {/* RECOVER LOGIN / FORGOT PIN VIA EMAIL OTP */}
         {mode === 'recover' && (
           <form onSubmit={handleRecoverSubmit} className="mt-5 space-y-3.5">
@@ -667,21 +773,12 @@ export function LoginScreen({
           </div>
         )}
 
-        {/* Admin access link */}
-        <div className="mt-5 border-t border-slate-100 pt-3.5 dark:border-slate-800">
-          <button
-            type="button"
-            onClick={onOpenAdminSettings}
-            className="flex w-full items-center justify-center gap-2 rounded-xl py-2 text-xs font-bold text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
-          >
-            <ShieldCheck className="h-4 w-4 text-blue-600 dark:text-sky-400" />
-            ตั้งค่าระบบ / จัดการรายชื่อ (เฉพาะแอดมิน)
-          </button>
-        </div>
       </motion.div>
 
       <p className="relative z-10 mt-5 text-center text-xs font-medium text-white/75">
-        {deviceRegisteredPhone
+        {mode === 'admin'
+          ? 'โหมดผู้ดูแลระบบ — จัดการข้อมูลพนักงานและตั้งค่าทั้งระบบ'
+          : deviceRegisteredPhone
           ? 'ตรวจพบว่าเครื่องนี้เคยลงทะเบียนแล้ว — เข้าสู่ระบบได้เลย'
           : 'ตรวจพบเครื่องใหม่ — กรุณาสมัครสมาชิกพร้อมยืนยัน OTP'}
       </p>
