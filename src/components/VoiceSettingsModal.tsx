@@ -22,10 +22,16 @@ interface VoiceSettingsModalProps {
 
 const VOICE_STYLE_PRESETS = [
   { label: 'ปกติ', rate: 1.0, pitch: 1.0 },
+  { label: 'ชาย (ทุ้ม)', rate: 0.94, pitch: 0.68 },
+  { label: 'หญิง (ใส)', rate: 1.02, pitch: 1.15 },
   { label: 'ช้าฟังชัด', rate: 0.85, pitch: 1.0 },
-  { label: 'ทุ้มนุ่ม', rate: 0.96, pitch: 0.82 },
-  { label: 'ใสสดชื่น', rate: 1.04, pitch: 1.18 },
 ] as const;
+
+function getVoiceGenderHint(name: string): string {
+  if (/niwat|pattara|male|man\b|guy|david|mark/i.test(name)) return ' · เสียงชาย';
+  if (/premwadee|kanya|female|woman|zira|aria/i.test(name)) return ' · เสียงหญิง';
+  return '';
+}
 
 export function VoiceSettingsModal({
   open,
@@ -183,7 +189,7 @@ export function VoiceSettingsModal({
                       <optgroup label="เสียงภาษาไทย (Thai)">
                         {thaiVoices.map((v) => (
                           <option key={v.voiceURI} value={v.voiceURI}>
-                            {v.name} ({v.lang})
+                            {v.name} ({v.lang}){getVoiceGenderHint(v.name)}
                           </option>
                         ))}
                       </optgroup>
@@ -252,9 +258,9 @@ export function VoiceSettingsModal({
                     </div>
                     <input
                       type="range"
-                      min="0.7"
+                      min="0.55"
                       max="1.4"
-                      step="0.05"
+                      step="0.03"
                       value={prefs.pitch}
                       onChange={(e) => update({ pitch: Number(e.target.value) })}
                       className="mt-1.5 w-full accent-blue-600"
@@ -276,6 +282,14 @@ export function VoiceSettingsModal({
                     />
                   </div>
                 </div>
+
+                {thaiVoices.length <= 1 && (
+                  <p className="rounded-xl bg-amber-50 px-3 py-2 text-[10.5px] leading-relaxed text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+                    💡 Chrome / iPhone มีเสียงภาษาไทยติดเครื่องแค่ 1 เสียง (มักเป็นเสียงหญิง) — ลองกดสไตล์{' '}
+                    <strong>“ชาย (ทุ้ม)”</strong> เพื่อปรับโทนเสียงให้ทุ้มลง หรือเปิดเว็บด้วย{' '}
+                    <strong>Microsoft Edge</strong> จะมีเสียงชายไทยแท้ (<strong>Niwat Natural</strong>) ให้เลือกครับ
+                  </p>
+                )}
 
                 {/* Spoken Preview */}
                 <div className="rounded-2xl border border-blue-200/80 bg-blue-50/50 p-3 text-xs leading-relaxed text-blue-900 dark:border-sky-500/30 dark:bg-sky-950/30 dark:text-sky-200">

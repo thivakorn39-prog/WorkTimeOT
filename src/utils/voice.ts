@@ -26,7 +26,7 @@ export function loadVoicePrefs(): VoicePrefs {
       enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : true,
       voiceURI: typeof parsed.voiceURI === 'string' ? parsed.voiceURI : '',
       rate: Math.min(1.4, Math.max(0.65, Number(parsed.rate) || 1.0)),
-      pitch: Math.min(1.5, Math.max(0.65, Number(parsed.pitch) || 1.0)),
+      pitch: Math.min(1.5, Math.max(0.5, Number(parsed.pitch) || 1.0)),
       volume: Math.min(1.0, Math.max(0.1, Number(parsed.volume) || 1.0)),
     };
   } catch {
