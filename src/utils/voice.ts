@@ -45,26 +45,39 @@ export function saveVoicePrefs(prefs: VoicePrefs): void {
   }
 }
 
+export function isWebSpeechAvailable(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    'speechSynthesis' in window &&
+    Boolean(window.speechSynthesis) &&
+    'SpeechSynthesisUtterance' in window
+  );
+}
+
 export function isSpeechSupported(): boolean {
   if (typeof window === 'undefined') return false;
   if (Capacitor.isNativePlatform()) return true;
-  return 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
+  return isWebSpeechAvailable();
 }
 
-/** Return sorted voices with Thai voices first */
+/** Return sorted voices with Thai voices first (Web Speech API only; empty on Android WebView) */
 export function getSortedVoices(): SpeechSynthesisVoice[] {
-  if (!isSpeechSupported()) return [];
-  const voices = window.speechSynthesis.getVoices();
-  return [...voices].sort((a, b) => {
-    const aThai = a.lang.toLowerCase().startsWith('th') ? 0 : 1;
-    const bThai = b.lang.toLowerCase().startsWith('th') ? 0 : 1;
-    if (aThai !== bThai) return aThai - bThai;
-    // Prefer Google / Natural / Premium Thai voices
-    const aQuality = /google|natural|premium|neural/i.test(a.name) ? 0 : 1;
-    const bQuality = /google|natural|premium|neural/i.test(b.name) ? 0 : 1;
-    if (aQuality !== bQuality) return aQuality - bQuality;
-    return a.name.localeCompare(b.name);
-  });
+  if (!isWebSpeechAvailable()) return [];
+  try {
+    const voices = window.speechSynthesis.getVoices();
+    return [...voices].sort((a, b) => {
+      const aThai = a.lang.toLowerCase().startsWith('th') ? 0 : 1;
+      const bThai = b.lang.toLowerCase().startsWith('th') ? 0 : 1;
+      if (aThai !== bThai) return aThai - bThai;
+      // Prefer Google / Natural / Premium Thai voices
+      const aQuality = /google|natural|premium|neural/i.test(a.name) ? 0 : 1;
+      const bQuality = /google|natural|premium|neural/i.test(b.name) ? 0 : 1;
+      if (aQuality !== bQuality) return aQuality - bQuality;
+      return a.name.localeCompare(b.name);
+    });
+  } catch {
+    return [];
+  }
 }
 
 function formatSpokenDecimal(val: number): string {
@@ -97,7 +110,7 @@ export function stopSpeaking(): void {
     void TextToSpeech.stop().catch(() => {});
     return;
   }
-  if (!isSpeechSupported()) return;
+  if (!isWebSpeechAvailable()) return;
   try {
     window.speechSynthesis.cancel();
   } catch {
@@ -119,6 +132,8 @@ export function speakThai(text: string, prefs: VoicePrefs): boolean {
     }).catch(() => {});
     return true;
   }
+
+  if (!isWebSpeechAvailable()) return false;
 
   try {
     window.speechSynthesis.cancel();

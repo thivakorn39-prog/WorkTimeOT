@@ -5,11 +5,13 @@ import {
   buildOtSavedSpeech,
   getSortedVoices,
   isSpeechSupported,
+  isWebSpeechAvailable,
   saveVoicePrefs,
   speakThai,
   stopSpeaking,
   type VoicePrefs,
 } from '../utils/voice';
+import { isNativeApp } from '../utils/nativeReminders';
 
 interface VoiceSettingsModalProps {
   open: boolean;
@@ -43,16 +45,21 @@ export function VoiceSettingsModal({
 }: VoiceSettingsModalProps) {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const supported = isSpeechSupported();
+  const webSpeechReady = isWebSpeechAvailable();
+  const nativeTts = isNativeApp();
 
   useEffect(() => {
-    if (!supported) return;
+    if (!webSpeechReady) {
+      setVoices([]);
+      return;
+    }
     const sync = () => setVoices(getSortedVoices());
     sync();
     window.speechSynthesis.addEventListener?.('voiceschanged', sync);
     return () => {
       window.speechSynthesis.removeEventListener?.('voiceschanged', sync);
     };
-  }, [supported, open]);
+  }, [webSpeechReady, open]);
 
   const update = (patch: Partial<VoicePrefs>) => {
     const next = { ...prefs, ...patch };
@@ -170,41 +177,47 @@ export function VoiceSettingsModal({
                   </span>
                 </button>
 
-                {/* Voice Picker */}
-                <div>
-                  <label
-                    htmlFor="voice-select"
-                    className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-200"
-                  >
-                    เลือกเสียงพูด ({thaiVoices.length > 0 ? `พบเสียงภาษาไทย ${thaiVoices.length} เสียง` : 'ใช้เสียงอัตโนมัติ'})
-                  </label>
-                  <select
-                    id="voice-select"
-                    value={prefs.voiceURI}
-                    onChange={(e) => update({ voiceURI: e.target.value })}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:bg-slate-900"
-                  >
-                    <option value="">อัตโนมัติ (แนะนำ: เสียงภาษาไทยที่ดีที่สุด)</option>
-                    {thaiVoices.length > 0 && (
-                      <optgroup label="เสียงภาษาไทย (Thai)">
-                        {thaiVoices.map((v) => (
-                          <option key={v.voiceURI} value={v.voiceURI}>
-                            {v.name} ({v.lang}){getVoiceGenderHint(v.name)}
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                    {otherVoices.length > 0 && (
-                      <optgroup label="เสียงอื่นๆ ในเครื่อง">
-                        {otherVoices.slice(0, 20).map((v) => (
-                          <option key={v.voiceURI} value={v.voiceURI}>
-                            {v.name} ({v.lang})
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                  </select>
-                </div>
+                {/* Voice Picker (web browsers only — Android APK uses system Thai TTS) */}
+                {nativeTts ? (
+                  <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/60 px-3 py-2.5 text-[11px] leading-relaxed text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-950/25 dark:text-emerald-200">
+                    แอป Android ใช้เสียงพูดภาษาไทยของระบบเครื่อง (Google TTS) อัตโนมัติ สามารถปรับโทน/ความเร็ว/ความดังด้านล่างและกดทดสอบได้ทันทีครับ
+                  </div>
+                ) : (
+                  <div>
+                    <label
+                      htmlFor="voice-select"
+                      className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-200"
+                    >
+                      เลือกเสียงพูด ({thaiVoices.length > 0 ? `พบเสียงภาษาไทย ${thaiVoices.length} เสียง` : 'ใช้เสียงอัตโนมัติ'})
+                    </label>
+                    <select
+                      id="voice-select"
+                      value={prefs.voiceURI}
+                      onChange={(e) => update({ voiceURI: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:bg-slate-900"
+                    >
+                      <option value="">อัตโนมัติ (แนะนำ: เสียงภาษาไทยที่ดีที่สุด)</option>
+                      {thaiVoices.length > 0 && (
+                        <optgroup label="เสียงภาษาไทย (Thai)">
+                          {thaiVoices.map((v) => (
+                            <option key={v.voiceURI} value={v.voiceURI}>
+                              {v.name} ({v.lang}){getVoiceGenderHint(v.name)}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {otherVoices.length > 0 && (
+                        <optgroup label="เสียงอื่นๆ ในเครื่อง">
+                          {otherVoices.slice(0, 20).map((v) => (
+                            <option key={v.voiceURI} value={v.voiceURI}>
+                              {v.name} ({v.lang})
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </select>
+                  </div>
+                )}
 
                 {/* Style Presets */}
                 <div>
@@ -283,7 +296,7 @@ export function VoiceSettingsModal({
                   </div>
                 </div>
 
-                {thaiVoices.length <= 1 && (
+                {!nativeTts && thaiVoices.length <= 1 && (
                   <p className="rounded-xl bg-amber-50 px-3 py-2 text-[10.5px] leading-relaxed text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
                     💡 Chrome / iPhone มีเสียงภาษาไทยติดเครื่องแค่ 1 เสียง (มักเป็นเสียงหญิง) — ลองกดสไตล์{' '}
                     <strong>“ชาย (ทุ้ม)”</strong> เพื่อปรับโทนเสียงให้ทุ้มลง หรือเปิดเว็บด้วย{' '}
