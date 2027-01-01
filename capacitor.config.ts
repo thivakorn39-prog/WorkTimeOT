@@ -5,7 +5,10 @@ const config: CapacitorConfig = {
   appName: 'WorkTime OT',
   webDir: 'dist',
   server: {
+    url: 'https://worktimeot.onrender.com',
     androidScheme: 'https',
+    errorPath: 'offline.html',
+    allowNavigation: ['worktimeot.onrender.com'],
   },
   plugins: {
     LocalNotifications: {
