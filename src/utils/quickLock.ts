@@ -1,9 +1,12 @@
+import { Capacitor } from '@capacitor/core';
+import { NativeBiometric } from '@capgo/capacitor-native-biometric';
 import { normalizePhone } from './auth';
 
 const QUICK_LOCK_STORAGE_KEY = 'worktime_ot_quick_lock_v1';
 const PIN_HASH_SALT = 'worktime-ot-pin-v1:';
 export const PIN_LENGTH = 6;
 export const AUTO_LOCK_IDLE_MS = 2 * 60 * 1000; // Re-lock after 2 min in background
+export const NATIVE_BIOMETRIC_CREDENTIAL_ID = 'native-biometric';
 
 export interface QuickLockConfig {
   phone: string;
@@ -132,8 +135,18 @@ export function getQuickLockCount(): number {
   }
 }
 
-/** Check if this device & browser support Fingerprint / Face ID / Windows Hello via WebAuthn */
+/** Check if this device & browser support Fingerprint / Face ID / Windows Hello */
 export async function isBiometricAvailable(): Promise<boolean> {
+  // Use native Android BiometricPrompt / iOS FaceID inside Capacitor APK
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const result = await NativeBiometric.isAvailable({ useFallback: false });
+      return Boolean(result.isAvailable);
+    } catch {
+      return false;
+    }
+  }
+
   if (
     typeof window === 'undefined' ||
     !window.isSecureContext ||
@@ -153,11 +166,22 @@ export async function isBiometricAvailable(): Promise<boolean> {
   }
 }
 
-/** Register platform biometric passkey on this device (Face ID / Touch ID / Fingerprint / Windows Hello) */
+/** Register platform biometric passkey on this device (Native Biometric on APK, WebAuthn on web) */
 export async function registerBiometricCredential(
   phone: string,
   displayName: string
 ): Promise<string> {
+  if (Capacitor.isNativePlatform()) {
+    await NativeBiometric.verifyIdentity({
+      title: 'เปิดใช้สแกนลายนิ้วมือ / ใบหน้า',
+      subtitle: 'ยืนยันตัวตนเพื่อเปิดใช้งานปลดล็อกด่วน',
+      description: 'สำหรับเข้าใช้งาน WorkTime OT ครั้งถัดไป',
+      negativeButtonText: 'ยกเลิก',
+      maxAttempts: 3,
+    });
+    return NATIVE_BIOMETRIC_CREDENTIAL_ID;
+  }
+
   const challenge = new Uint8Array(32);
   crypto.getRandomValues(challenge);
   const userId = new TextEncoder().encode(`worktime-ot:${normalizePhone(phone)}`);
@@ -196,6 +220,16 @@ export async function registerBiometricCredential(
 
 /** Prompt user to verify Fingerprint / Face ID / Windows Hello */
 export async function verifyBiometricCredential(credentialId: string): Promise<boolean> {
+  if (Capacitor.isNativePlatform()) {
+    await NativeBiometric.verifyIdentity({
+      title: 'ปลดล็อก WorkTime OT',
+      subtitle: 'สแกนลายนิ้วมือหรือใบหน้าเพื่อเข้าใช้งาน',
+      negativeButtonText: 'ใช้รหัส PIN แทน',
+      maxAttempts: 3,
+    });
+    return true;
+  }
+
   const challenge = new Uint8Array(32);
   crypto.getRandomValues(challenge);
   const rawId = base64UrlToBytes(credentialId);

@@ -1,9 +1,15 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MotionConfig } from 'framer-motion';
+import { Capacitor } from '@capacitor/core';
 import App from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import './index.css';
+
+// Tag root element when running inside Capacitor APK so CSS can skip heavy WebView blurs
+if (Capacitor.isNativePlatform()) {
+  document.documentElement.classList.add('is-native-app');
+}
 
 // Recover once if a newly deployed build invalidates old lazy-loaded chunks
 window.addEventListener('vite:preloadError', (event) => {
